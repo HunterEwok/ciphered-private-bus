@@ -95,9 +95,10 @@ WHOLE_LIBRARY_AT_ONCE = (True, "fat")
 # Where Cargo puts the modules that the compiler of Rust writes, one for every crate.
 CRATE_MODULES_FOLDER = "deps"
 # The compiler and the archiver of a library in C. The archiver of the system may read only objects of
-# its own processor.
+# its own processor, but it can take a member of any kind out of a library.
 C_COMPILER = "clang"
 C_ARCHIVER = "llvm-ar"
+SYSTEM_ARCHIVER = "ar"
 
 # The crate of the functions that the compiler calls by itself, and how their names begin.
 RUNTIME_MODULE_PREFIX = "compiler_builtins-"
@@ -134,6 +135,10 @@ class Target:
     return_address_bytes: int
     outside_functions: frozenset[str]
     board: str | None
+    # Whether every build needs a limit that is not in stack_without_limit.
+    has_stack_limits: bool = True
+    # What the compiler of C is told beside its own flags, from the folder of the library in C.
+    c_flags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -182,6 +187,8 @@ def read_config(text: str, profiles: str | None = None) -> Config:
             table["return_address_bytes"],
             frozenset(table["outside_functions"]),
             table.get("board"),
+            table.get("has_stack_limits", True),
+            tuple(table.get("c_flags", [])),
         )
         for name, table in data["target"].items()
     }
@@ -200,6 +207,8 @@ def read_config(text: str, profiles: str | None = None) -> Config:
     for target, by_build in limits.items():
         if target not in targets or not set(by_build) <= set(builds):
             raise MeasureError(f"a stack limit names no target or no build: {target}: {', '.join(by_build)}")
+        if not targets[target].has_stack_limits:
+            raise MeasureError(f"a stack limit names a target without stack limits: {target}")
     without_limit = frozenset(data["stack_without_limit"]["builds"])
     if not without_limit <= set(builds):
         raise MeasureError(f"stack_without_limit names no build: {', '.join(sorted(without_limit - set(builds)))}")
@@ -638,6 +647,23 @@ def is_in_whole_library(path: Path) -> bool:
     )
 
 
+def object_of(path: Path) -> elf_object.ElfObject:
+    """The object of the module at `path`. Of a crate that is compiled in several pieces the compiler leaves
+    the objects only in the library of the crate."""
+    compiled = path.with_suffix(".o")
+    if compiled.exists():
+        return elf_object.ElfObject.read(compiled)
+    crate, _, _unit = path.name.partition(".")
+    library = path.with_name(f"lib{crate}.rlib")
+    archiver = shutil.which(C_ARCHIVER) or shutil.which(SYSTEM_ARCHIVER)
+    if not library.exists() or not archiver:
+        raise MeasureError(f"{path.name} has no object file beside it")
+    member = subprocess.run([archiver, "p", str(library), compiled.name], capture_output=True, check=False)
+    if member.returncode or not member.stdout:
+        raise MeasureError(f"{library.name} has no member {compiled.name}")
+    return elf_object.ElfObject(member.stdout, compiled.name)
+
+
 def read_modules(folder: Path, target: Target, is_whole_at_once: bool = False) -> dict[str, CompiledModule]:
     """Every module that the compiler wrote below `folder`: its representation and its object. Of a
     library that was optimized at once, only the modules that stand in it."""
@@ -646,10 +672,7 @@ def read_modules(folder: Path, target: Target, is_whole_at_once: bool = False) -
         if is_whole_at_once and not is_in_whole_library(path):
             continue
         code = ir.read_module(path.read_text(encoding="utf-8"), target.pointer_bytes)
-        compiled = path.with_suffix(".o")
-        if not compiled.exists():
-            raise MeasureError(f"{path.name} has no object file beside it")
-        modules[path.stem] = CompiledModule(path.stem, code, elf_object.ElfObject.read(compiled).stack_frames())
+        modules[path.stem] = CompiledModule(path.stem, code, object_of(path).stack_frames())
     if not any(module.is_runtime() for module in modules.values()):
         raise MeasureError(f"the build wrote no module of the compiler's runtime below {folder}")
     return modules
@@ -780,7 +803,7 @@ def stack_of(config: Config, target: Target, build: str) -> tuple[StackResult, b
         # The same from Clang, for a library in C (crates/cpb-mldsa-native/build.rs).
         "CC": C_COMPILER,
         "AR": C_ARCHIVER,
-        "CFLAGS": "-fstack-size-section",
+        "CFLAGS": " ".join(["-fstack-size-section", *target.c_flags]),
         "CPB_EMIT_LLVM_IR": "1",
     }
     built = config.builds[build]
@@ -789,7 +812,8 @@ def stack_of(config: Config, target: Target, build: str) -> tuple[StackResult, b
     graph = CallGraph(read_modules(folder, target, built.is_whole_at_once), target)
     result = measure_stack(graph, interface_functions(), config.activations)
     limit = config.limit(target.name, build)
-    passed, verdict = judge(result, target.name, build, limit, needs_limit=build not in config.without_limit)
+    needs_limit = target.has_stack_limits and build not in config.without_limit
+    passed, verdict = judge(result, target.name, build, limit, needs_limit=needs_limit)
     print(f"Deepest stack in bytes, target {target.name} ({target.triple}), build {build}:")
     print("\n".join([*result.lines, *verdict]))
     if result.not_counted:

@@ -245,6 +245,7 @@ pub(crate) mod life {
         SignatureRequestFields, Transmit, cpb_core_poll_signature_request, cpb_core_poll_transmit,
         cpb_core_supply_signature,
     };
+    use crate::stack_tests::make_public;
 
     /// The devices a host of these tests holds lines of.
     const LINES: u32 = 2;
@@ -265,6 +266,10 @@ pub(crate) mod life {
     /// the group state.
     const PURPOSE_CONFIRMATION: &str = "confirm the owner key of the epoch";
     const PURPOSE_GROUP_STATE: &str = "approve a group state";
+    /// The label of the hash of a group state, and the bytes of a cipher suite and of an epoch in what is signed.
+    const GROUP_STATE_LABEL: &[u8] = b"CPB group state";
+    const CIPHER_SUITE_LENGTH: usize = 2;
+    const EPOCH_LENGTH: usize = 2;
     /// The session lifetime of the group, in seconds.
     const LIFETIME: u32 = 600;
     /// The bytes of the application data hash of the group.
@@ -340,6 +345,20 @@ pub(crate) mod life {
         (memory, handle)
     }
 
+    /// The hash of the group state that `content` is signed for (format 10.4): it is no secret, since every device that
+    /// holds the group state computes it.
+    fn group_state_hash(suite: CipherSuite, content: &[u8]) -> Vec<u8> {
+        let lengths = suite.lengths();
+        let group = [CIPHER_SUITE_LENGTH, lengths.owner_key, EPOCH_LENGTH, lengths.hash];
+        let state = &content[group.iter().sum()..];
+        let label_length = [u8::try_from(GROUP_STATE_LABEL.len()).unwrap()];
+        let state_length = u32::try_from(state.len()).unwrap().to_be_bytes();
+        let mut hash = vec![0; lengths.hash];
+        let parts: [&[u8]; 4] = [&label_length, GROUP_STATE_LABEL, &state_length, state];
+        suite_crypto(suite).unwrap().hash(&parts, &mut hash).unwrap();
+        hash
+    }
+
     /// Answers every owner signature request of `core` with the key it names, one of `keys` or the owner key of
     /// an epoch; their purposes.
     pub(crate) fn sign(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)]) -> Vec<String> {
@@ -361,6 +380,9 @@ pub(crate) mod life {
             purposes.push(unsafe { CStr::from_ptr(request.purpose) }.to_str().unwrap().to_owned());
             let suite = u16::try_from(request.cipher_suite).ok().and_then(CipherSuite::from_value).unwrap();
             let crypto = suite_crypto(suite).unwrap();
+            if purposes.last().is_some_and(|purpose| purpose == PURPOSE_GROUP_STATE) {
+                make_public(0, &group_state_hash(suite, &content));
+            }
             let of_epochs = (0..EPOCHS_WITH_OWNER_KEYS).map(|epoch| epoch_owner_key(crypto, epoch));
             let given = keys.iter().find(|(_, key)| *key == public).cloned();
             let (private, _) = given.or_else(|| of_epochs.into_iter().find(|(_, key)| *key == public)).unwrap();

@@ -10,6 +10,8 @@ Run: python3 -m unittest discover -s .github/scripts -p 'test_measure_library.py
 
 import contextlib
 import io
+import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -40,6 +42,7 @@ PROFILE = "microcontroller"
 LIBRARY = m.LIBRARY_MODULE_PREFIX + "0"
 CRATE = "cpb-0"
 C_UNIT = "unit"
+PIECES = ["first", "second"]
 ARM = 40
 
 
@@ -453,6 +456,31 @@ class Modules(unittest.TestCase):
     def test_a_library_optimized_at_once_is_its_own_module(self):
         self.assertEqual(self.read(True), {LIBRARY, RUNTIME, C_UNIT})
 
+    def read_crate_of_two_pieces(self, in_library):
+        """The frames of the pieces of a crate whose objects stand only in its library."""
+        with tempfile.TemporaryDirectory() as temporary:
+            crates = Path(temporary) / m.CRATE_MODULES_FOLDER
+            crates.mkdir()
+            pieces = {name: crates / f"{CRATE}.{name}.rcgu" for name in PIECES}
+            for name, path in {**pieces, RUNTIME: crates / RUNTIME}.items():
+                path.with_name(f"{path.name}.ll").write_text(function(name), encoding="utf-8")
+                compiled = test_elf_object.object_file(False, [(name, 0)], [], ARM)
+                path.with_name(f"{path.name}.o").write_bytes(compiled)
+            archiver = shutil.which(m.C_ARCHIVER) or shutil.which(m.SYSTEM_ARCHIVER)
+            archived = [f"{pieces[name].name}.o" for name in in_library]
+            subprocess.run([archiver, "rcS", f"lib{CRATE}.rlib", *archived], cwd=crates, check=True)
+            for path in pieces.values():
+                path.with_name(f"{path.name}.o").unlink()
+            return set(m.read_modules(Path(temporary), target()))
+
+    def test_the_objects_of_a_crate_in_pieces_are_read_from_its_library(self):
+        pieces = {f"{CRATE}.{name}.rcgu" for name in PIECES}
+        self.assertEqual(self.read_crate_of_two_pieces(PIECES), {*pieces, RUNTIME})
+
+    def test_a_piece_without_an_object_is_an_error(self):
+        with self.assertRaisesRegex(m.MeasureError, "has no member"):
+            self.read_crate_of_two_pieces(PIECES[:1])
+
 
 class Configuration(unittest.TestCase):
     def test_the_file_of_the_repository(self):
@@ -462,11 +490,12 @@ class Configuration(unittest.TestCase):
 
     def test_every_build_has_a_limit_or_is_listed_as_one_without(self):
         config = m.read_config(m.CONFIG.read_text(encoding="utf-8"))
-        for target_name in config.targets:
+        for target_name, target_of_name in config.targets.items():
             for build in config.builds:
                 with self.subTest(target=target_name, build=build):
                     has_limit = config.limit(target_name, build) is not None
-                    self.assertNotEqual(has_limit, build in config.without_limit)
+                    needs_none = not target_of_name.has_stack_limits or build in config.without_limit
+                    self.assertNotEqual(has_limit, needs_none)
 
     def test_a_build_may_give_flags_to_the_compiler_of_rust(self):
         builds = m.read_config(m.CONFIG.read_text(encoding="utf-8")).builds
@@ -513,6 +542,16 @@ class Configuration(unittest.TestCase):
         text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.missing]\nfull = 1\n"
         with self.assertRaisesRegex(m.MeasureError, "names no target or no build"):
             m.read_config(text)
+
+    def test_a_limit_on_a_target_without_stack_limits_is_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.aarch64]\nfull = 1\n"
+        with self.assertRaisesRegex(m.MeasureError, "names a target without stack limits: aarch64"):
+            m.read_config(text)
+
+    def test_a_target_may_give_flags_to_the_compiler_of_c(self):
+        targets = m.read_config(m.CONFIG.read_text(encoding="utf-8")).targets
+        self.assertEqual(targets["x86_64"].c_flags, ())
+        self.assertIn("-nostdlibinc", targets["aarch64"].c_flags)
 
     def test_a_limit_of_flash_on_no_microcontroller_is_refused(self):
         text = m.CONFIG.read_text(encoding="utf-8")

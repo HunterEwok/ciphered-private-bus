@@ -20,6 +20,7 @@ use crate::ProtocolsStatus;
 use crate::application_data_api::*;
 use crate::device_tests::*;
 use crate::exchange_api::*;
+use crate::membership_api::*;
 use crate::memory::ProtocolsHandle;
 use crate::object_api::*;
 use crate::setup_api::*;
@@ -94,6 +95,12 @@ fn calls() -> Vec<(&'static str, Call)> {
         cpb_protocols_take_object_result(protocols, core, core, 0, 0, out(OBJECT), out(0));
         cpb_protocols_send_object_result(protocols, core, core, 0, given(DEVICE), given(OBJECT), 1, out(NAME));
         cpb_protocols_get_application_data_state(protocols, core, core, 0, null(), 0, out(0), out(empty()));
+        cpb_protocols_define_membership_request(protocols, core, core, 1);
+        cpb_protocols_send_device_code(protocols, core, core, 0, given(DEVICE), given(0), 1, out(NAME));
+        cpb_protocols_send_short_code(protocols, core, core, 0, given(DEVICE), given(0), 1, out(NAME));
+        cpb_protocols_request_code(protocols, core, core, 0, given(DEVICE), out(NAME));
+        cpb_protocols_request_code_state(protocols, core, core, 0, given(DEVICE), given(NAME), out(NAME));
+        cpb_protocols_send_leave(protocols, core, core, 0, given(DEVICE), out(NAME));
     }
 }
 
@@ -158,7 +165,9 @@ fn a_handle_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function
     // Those with an object of their own, or with none, for Object Transfer and application data.
     let of_objects =
         ["hasher"; 4].len() + ["reading"; 8].len() + ["range_length", "offer_answer"].len() + ["data"; 4].len();
-    assert_eq!(calls().len() + others.len() + of_objects, 67, "every function of the header");
+    // The host of Membership Request, and the state of a code.
+    let of_membership = ["membership_host"; 12].len() + ["code_state"].len();
+    assert_eq!(calls().len() + others.len() + of_objects + of_membership, 86, "every function of the header");
     for (name, call) in calls() {
         for (handle, expected) in cases {
             assert_eq!(ProtocolsStatus::from_value(call(handle, core)), Some(expected), "{name}");

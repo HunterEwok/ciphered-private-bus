@@ -9,19 +9,30 @@ use cpb::codec::{CipherSuite, MAX_PAYLOAD_LENGTH, Number};
 use cpb::device::events as kinds;
 use cpb::device::events::{Event, PayloadPlace};
 use cpb::device::log::KeyReference;
-use cpb::device::names::{Role, StopReason};
+use cpb::device::names::{GroupStateSource, Role, Rule, StopReason};
 use cpb::device::peers::{PeerLink, PeerMarks};
 use cpb::device::transfers::TransferId;
 use cpb::status::Status;
-use cpb_application_protocols::{DeviceState, GroupData, LogicalDevice, ObjectHash, PeerDevice, Refusal};
+use cpb_application_protocols::{
+    CodeNotOpened, DeviceState, GroupData, HostDevice, LogicalDevice, ObjectHash, PeerDevice, Refusal, WaitingDevice,
+};
+use cpb_ffi::bootstrap_api::{
+    cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code, cpb_core_revoke_bootstrapping_code,
+};
 use cpb_ffi::core_api::{
-    CoreHandle, CoreStateFields, EventFields, KeyReferenceFields, TransferFields, cpb_core_get_state,
+    CoreHandle, CoreStateFields, EventFields, KeyReferenceFields, LogRecordFields, TransferFields, cpb_core_get_state,
+    cpb_core_last_error,
+};
+use cpb_ffi::host_api::{cpb_core_cancel_suspension, cpb_core_suspend_member};
+use cpb_ffi::manage_api::{
+    AdmissionRequestFields, GroupStateLineFields, cpb_core_get_admission_request, cpb_core_get_group_state_line,
 };
 use cpb_ffi::peer_api::{PeerStateFields, cpb_core_get_peer};
+use cpb_ffi::short_code_api::cpb_core_enter_short_code;
 use cpb_ffi::transfer_api as transfers;
 
 use crate::memory::{reference, struct_size_of, values};
-use crate::status::{Failure, direction_of, end_reason_of};
+use crate::status::{Failure, close_reason_of, direction_of, end_reason_of};
 
 /// What the configuration of the protocols says of the limits of the core.
 #[derive(Clone, Copy, Debug)]
@@ -64,6 +75,8 @@ impl Drop for EventPayload {
 pub(crate) struct CoreDevice<'c> {
     core: *mut CoreHandle,
     limits: CoreLimits,
+    /// `max_admission_requests` of the core of a host, which the host of Membership Request sets.
+    pub(crate) max_admission_requests: u32,
     payload: &'c [u8],
 }
 
@@ -185,6 +198,18 @@ pub(crate) unsafe fn read_event(event: *const EventFields, copy: &mut EventPaylo
                     reason: end_reason_of((*place).reason).ok_or(Failure::ARGUMENT)?,
                 }
             }
+            kinds::EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED => {
+                let place = &raw const (*detail).bootstrapping;
+                let number = (&raw const (*place).code_number).read();
+                let reason = (*place).close_reason;
+                Event::BootstrappingCodeClosed {
+                    device: reference(&raw const (*place).device)?,
+                    code_number: KeyReference::new(values(number.bytes, number.length)?).ok_or(Failure::ARGUMENT)?,
+                    code_id: (*place).code_id,
+                    reason: close_reason_of(reason).ok_or(Failure::ARGUMENT)?,
+                }
+            }
+            kinds::EVENT_KIND_HOST_LOST => Event::HostLost,
             // Any other says nothing to the protocols but that the core has gone on.
             _ => Event::Ready,
         };
@@ -203,7 +228,7 @@ impl<'c> CoreDevice<'c> {
         if core.is_null() {
             return Err(Failure::ARGUMENT);
         }
-        let device = Self { core, limits, payload };
+        let device = Self { core, limits, max_admission_requests: 0, payload };
         device.read_state().map_err(Refusal::LogicalDevice)?;
         Ok(device)
     }
@@ -374,5 +399,125 @@ impl LogicalDevice for CoreDevice<'_> {
         let sender = KeyReferenceFields::from(sender);
         // SAFETY: as in `open_transfer`.
         result_of(unsafe { transfers::cpb_core_forget_transfers(self.core, &raw const sender, threshold) })
+    }
+}
+
+/// What the core says of a position, or nothing past the last.
+fn at_position<T>(found: Result<T, Status>) -> Result<Option<T>, Status> {
+    match found {
+        Ok(found) => Ok(Some(found)),
+        Err(Status::Empty) => Ok(None),
+        Err(status) => Err(status),
+    }
+}
+
+impl CoreDevice<'_> {
+    /// The number of a code that `open` opened, or why the core did not open it, which its last error tells.
+    #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn opened(&self, open: impl FnOnce(*mut u32) -> u32) -> Result<u32, CodeNotOpened> {
+        let mut code_id = 0;
+        result_of(open(&raw mut code_id)).map_err(|status| {
+            // SAFETY: the handle is as `new` demands, and the function fills the structure it is given.
+            let record = unsafe { filled::<LogRecordFields>(|record| cpb_core_last_error(self.core, record)) };
+            let rule = record.ok().and_then(|record| Rule::from_value(record.check));
+            CodeNotOpened::of_core(status, rule.unwrap_or(Rule::None))
+        })?;
+        Ok(code_id)
+    }
+
+    /// The group member that `place` names, as the core wrote it.
+    #[allow(unsafe_code, reason = "reads a structure the core filled")]
+    fn named(place: &KeyReferenceFields) -> Result<KeyReference, Status> {
+        // SAFETY: a reference points to a whole structure.
+        unsafe { reference(&raw const *place) }.map_err(|_| Status::Internal)
+    }
+}
+
+impl HostDevice for CoreDevice<'_> {
+    #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn issue_code(&mut self, now: u64, valid_seconds: u32, out: &mut [u8]) -> Result<(usize, u32), CodeNotOpened> {
+        let mut length = 0;
+        let (bytes, capacity) = (out.as_mut_ptr(), out.len());
+        let code_id = self.opened(|code_id| {
+            // SAFETY: the handle is as `new` demands, and the pointers are to values of this function and to a
+            // slice; a null pointer names no new device.
+            unsafe {
+                cpb_core_issue_bootstrapping_code(
+                    self.core,
+                    now,
+                    valid_seconds,
+                    core::ptr::null(),
+                    bytes,
+                    capacity,
+                    &raw mut length,
+                    code_id,
+                )
+            }
+        })?;
+        Ok((length, code_id))
+    }
+
+    #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn accept_code(&mut self, now: u64, valid_seconds: u32, code: &[u8]) -> Result<u32, CodeNotOpened> {
+        self.opened(|code_id| {
+            // SAFETY: as in `issue_code`; the code is a slice.
+            unsafe {
+                cpb_core_accept_bootstrapping_code(self.core, now, valid_seconds, code.as_ptr(), code.len(), code_id)
+            }
+        })
+    }
+
+    #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn enter_short_code(&mut self, now: u64, valid_seconds: u32, digits: &[u8]) -> Result<u32, CodeNotOpened> {
+        self.opened(|code_id| {
+            // SAFETY: as in `issue_code`; the digits are a slice.
+            unsafe {
+                cpb_core_enter_short_code(self.core, now, valid_seconds, digits.as_ptr().cast(), digits.len(), code_id)
+            }
+        })
+    }
+
+    #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn revoke_code(&mut self, now: u64, code_id: u32) -> Result<(), Status> {
+        // SAFETY: the handle is as `new` demands.
+        result_of(unsafe { cpb_core_revoke_bootstrapping_code(self.core, now, code_id) })
+    }
+
+    #[allow(unsafe_code, reason = "calls a function of the core and reads what it lends")]
+    fn waiting_device(&self, position: u32) -> Result<Option<WaitingDevice>, Status> {
+        // SAFETY: as in `read_state`; the core lends the bytes until its next call, and they are copied here.
+        unsafe {
+            let request = filled(|request| cpb_core_get_admission_request(self.core, position, request));
+            let Some(request) = at_position::<AdmissionRequestFields>(request)? else { return Ok(None) };
+            let number = values(request.code_number.bytes, request.code_number.length).map_err(|_| Status::Internal)?;
+            let code_number = KeyReference::new(number).ok_or(Status::Internal)?;
+            Ok(Some(WaitingDevice { device: Self::named(&request.device)?, code_number }))
+        }
+    }
+
+    fn max_waiting_devices(&self) -> u32 {
+        self.max_admission_requests
+    }
+
+    #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn group_member(&self, position: u16) -> Result<Option<KeyReference>, Status> {
+        let source = GroupStateSource::Hosted.value();
+        // SAFETY: as in `read_state`.
+        let line = unsafe { filled(|line| cpb_core_get_group_state_line(self.core, source, position, line)) };
+        at_position::<GroupStateLineFields>(line)?.map(|line| Self::named(&line.device)).transpose()
+    }
+
+    #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn suspend_member(&mut self, now: u64, member: &KeyReference) -> Result<(), Status> {
+        let member = KeyReferenceFields::from(member);
+        // SAFETY: as in `open_transfer`.
+        result_of(unsafe { cpb_core_suspend_member(self.core, now, &raw const member) })
+    }
+
+    #[allow(unsafe_code, reason = "calls a function of the core")]
+    fn cancel_suspension(&mut self, now: u64, member: &KeyReference) -> Result<(), Status> {
+        let member = KeyReferenceFields::from(member);
+        // SAFETY: as in `open_transfer`.
+        result_of(unsafe { cpb_core_cancel_suspension(self.core, now, &raw const member) })
     }
 }

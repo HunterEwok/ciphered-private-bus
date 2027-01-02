@@ -47,6 +47,7 @@ mod application_data_api;
 mod caller_memory;
 mod core_device;
 mod exchange_api;
+mod membership_api;
 mod memory;
 mod object_api;
 mod setup_api;
@@ -63,10 +64,13 @@ mod exchange_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod membership_tests;
+#[cfg(test)]
 mod object_tests;
 #[cfg(test)]
 mod tests;
 
+pub use membership_api::{MembershipHostHandle, cpb_membership_host_size};
 pub use memory::ProtocolsHandle;
 pub use object_api::{
     ObjectHasherHandle, ObjectReadingHandle, cpb_object_hasher_size, cpb_object_range_length, cpb_object_reading_size,

@@ -46,7 +46,8 @@ impl RequestHandle {
 pub enum Outcome<'a> {
     /// The body of the response. The application checks that it follows the specification of its
     /// protocol. For [`crate::OBJECT_TRANSFER`] that is done, and [`crate::ObjectReading::take`] or
-    /// [`crate::OfferAnswer::read`] reads it: bytes of a range are not the object.
+    /// [`crate::OfferAnswer::read`] reads it: bytes of a range are not the object. For
+    /// [`crate::MEMBERSHIP_REQUEST`] it is done too; [`crate::CodeState::read`] reads a code state.
     Response(&'a [u8]),
     /// Echo: the other device returned the data.
     Echo {
@@ -97,6 +98,10 @@ pub enum ProtocolEvent<'a> {
     /// [`crate::ApplicationProtocols::object_request`]. An offer is answered before the next call of
     /// [`crate::ApplicationProtocols::advance`], which declines it otherwise: if a person decides, the
     /// application answers [`crate::OfferAnswer::Noted`] at once.
+    ///
+    /// A request of [`crate::MEMBERSHIP_REQUEST`] comes only to the host, and
+    /// [`crate::MembershipHost::take_request`] executes and answers it. Its body may hold the secret of a
+    /// bootstrapping code.
     Request {
         /// The name of the request for the answer.
         request: RequestHandle,

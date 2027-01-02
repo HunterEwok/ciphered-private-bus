@@ -236,7 +236,7 @@ impl<'a> Reader<'a> {
     }
 
     /// An `ExchangeId`.
-    fn exchange(&mut self) -> Option<ExchangeId> {
+    pub(crate) fn exchange(&mut self) -> Option<ExchangeId> {
         Some(ExchangeId { boot_count: self.u32()?, exchange_number: self.u32()? })
     }
 }
@@ -358,13 +358,15 @@ pub(crate) fn cut_diagnostic(text: &str) -> &str {
     (0..=text.len().min(MAX_DIAGNOSTIC_LENGTH)).rev().find_map(|end| text.get(..end)).unwrap_or("")
 }
 
-/// Writes a request with `body` into `buffer`; its length, or `None` if it does not fit.
-pub(crate) fn write_request(buffer: &mut [u8], header: &RequestHeader, body: &[u8]) -> Option<usize> {
-    let mut writer = Writer::for_message(buffer, REQUEST_HEADER_LENGTH, body)?;
+/// Writes a request with the parts of `body` into `buffer`; its length, or `None` if it does not fit.
+pub(crate) fn write_request(buffer: &mut [u8], header: &RequestHeader, body: [&[u8]; 2]) -> Option<usize> {
+    let [body, rest] = body;
+    let mut writer = Writer::for_message(buffer, REQUEST_HEADER_LENGTH.checked_add(rest.len())?, body)?;
     writer.header(KIND_REQUEST, header.exchange)?;
     writer.u32(header.responder_boot_count)?;
     writer.u32(header.max_response_length)?;
     writer.bytes(body)?;
+    writer.bytes(rest)?;
     Some(writer.written())
 }
 

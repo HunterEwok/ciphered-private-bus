@@ -4,12 +4,14 @@
 //! Any events and bytes, in any order, from a generator with a fixed start: nothing stops the
 //! protocols, no request of the mode at most once is executed twice, and every place comes back.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
+use cpb::device::bootstrap_codes::CodeCloseReason;
 use cpb::device::events::Event;
 use cpb::device::transfers::EndReason;
 use cpb::status::Status;
 
+use crate::unit_membership_host::{HostBench, convey, members, newcomer, short};
 use crate::unit_scripted::*;
 use crate::unit_support::*;
 use crate::*;
@@ -199,4 +201,79 @@ fn no_input_stops_the_protocols_or_repeats_an_execution() {
         assert!(held.into_iter().all(|message| message.stage == slots::IncomingStage::Assembling));
     }
     assert!(executions > 500 && answers > 500 && objects > 100, "{executions} {answers} {objects}");
+}
+
+/// The body of a membership request, most of the time of one that follows the specification.
+fn membership_body(random: &mut Random) -> Vec<u8> {
+    const ISSUE: u8 = 2;
+    const STATE: u8 = 3;
+    const LEAVE: u8 = 4;
+    match random.below(8) {
+        0 | 1 => convey(u8::try_from(random.below(3)).unwrap(), newcomer()),
+        2 => short(random.one_of(&[b"31415926", b"27182818", b"2718281x"])),
+        3 | 4 => vec![ISSUE],
+        5 => [&[STATE], &PEER_BOOT.to_be_bytes()[..], &random.below(FEW).to_be_bytes()].concat(),
+        6 => vec![LEAVE],
+        _ => (0..random.below(10)).map(|_| u8::try_from(random.below(4)).unwrap()).collect(),
+    }
+}
+
+/// Something that happens in the logical device of a host.
+fn change_host(host: &mut HostBench, random: &mut Random) {
+    let member = device(random.one_of(&[FIRST, SECOND, THIRD]));
+    match random.below(10) {
+        0..=3 if !host.bench.device.host.codes.is_empty() => {
+            let number = device(u8::try_from(random.below(8)).unwrap());
+            host.close(random.one_of(&CodeCloseReason::ALL), number);
+        }
+        4 => host.bench.device.host.waiting.clear(),
+        5 => {
+            let all = [members().as_slice(), &[newcomer()]].concat();
+            let named: Vec<_> = all.into_iter().filter(|_| random.below(4) != 0).collect();
+            host.take_group_state(&named);
+        }
+        6 => host.event(Event::SuspensionChanged { device: member, suspended: random.below(2) == 0 }),
+        7 => host.event(Event::PeerSessionStarted { device: member }),
+        8 => {
+            let Bench { device, protocols } = &mut host.bench;
+            let _ = host.host.keep_member(protocols, device, NOW, &member);
+        }
+        _ => host.host.allow(&member, random.below(3) != 0, random.below(3) != 0).unwrap(),
+    }
+}
+
+#[test]
+fn no_input_makes_the_host_lose_or_leak_a_code() {
+    const HOST_STEPS: usize = 400;
+    let mut answers = 0;
+    let mut codes = 0;
+    for run in 1..=RUNS {
+        let mut random = Random(run.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+        let mut host = HostBench::new();
+        for step in 0..HOST_STEPS {
+            match random.below(8) {
+                0..=3 => {
+                    let sender = random.one_of(&[FIRST, SECOND, THIRD]);
+                    let exchange = random.below(FEW).checked_add(u32::try_from(step).unwrap() / 10).unwrap();
+                    host.give(sender, &request(exchange, BOOT, 1, &membership_body(&mut random)));
+                }
+                4 => change_host(&mut host, &mut random),
+                5 => answers += host.sent().len(),
+                _ => {
+                    let _ = host.store(random.below(5) != 0);
+                }
+            }
+            // Every open code is the one code of a group member, and no group member has two.
+            let open: BTreeSet<_> = host.bench.device.host.codes.iter().map(|(code_id, _)| *code_id).collect();
+            assert_eq!(host.host.open_codes(), open);
+            assert!(open.len() <= members().len());
+            codes += open.len();
+        }
+        let _ = host.notices();
+        // No request is left without an answer once the records are stored.
+        while host.store(true).is_some() {}
+        let held = host.bench.protocols.tables.incoming.iter().flatten().count();
+        assert_eq!(held, 0);
+    }
+    assert!(answers > 5000 && codes > 5000, "{answers} {codes}");
 }

@@ -397,7 +397,7 @@ fn a_certificate_suspends_and_revokes_and_a_later_one_lifts_both() {
             Event::KeyRevocationChanged { device: second, revoked: false },
         ]
     );
-    let kinds: Vec<u32> = events.iter().map(|event| event.kind()).collect();
+    let kinds: Vec<u32> = events.iter().map(Event::kind).collect();
     assert_eq!(kinds, [EVENT_KIND_SUSPENSION_CHANGED, EVENT_KIND_KEY_REVOCATION_CHANGED]);
     assert!(!nodes[FIRST].core.state().suspended);
 }

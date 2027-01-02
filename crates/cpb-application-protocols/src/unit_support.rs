@@ -14,6 +14,7 @@ use cpb::device::log::KeyReference;
 use cpb::device::names::KeyLocation;
 use cpb::device::transmit::{Destination, TransportAddress};
 use cpb::device::{Core, Tables as CoreTables};
+use cpb::status::Status;
 
 use crate::*;
 
@@ -21,6 +22,8 @@ use crate::*;
 /// `crates/cpb/src/device/unit_interface_group.rs`).
 const GROUP: &[u8] = include_bytes!("../../cpb-ffi/testdata/group-of-four.bin");
 const ENTRY_HEADER: usize = 12;
+/// The host of the group.
+pub(crate) const HOST: usize = 0;
 /// A group member that may exchange transfers with every other.
 pub(crate) const LAMP: usize = 1;
 /// Another one.
@@ -459,6 +462,22 @@ impl Network {
             }
         }
         panic!("the devices go on sending");
+    }
+
+    /// Adds a device outside the group, with a device key; its place among the devices.
+    pub(crate) fn add_new_device(&mut self) -> usize {
+        let place = self.devices.len();
+        let mut core = new_core(core_limits());
+        let protocols = protocols_with(limits(), &core);
+        core.add_entropy(&[address_of(place); 64]).unwrap();
+        let suite = CipherSuite::P256ChaCha20Poly1305Sha256.value().into();
+        // The record of the random seed is written before a key is made of it.
+        assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
+        write_records(&mut core);
+        core.generate_device_key(suite).unwrap();
+        write_records(&mut core);
+        self.devices.push(Device { core, protocols, for_application: Vec::new() });
+        place
     }
 
     pub(crate) fn run(&mut self) {

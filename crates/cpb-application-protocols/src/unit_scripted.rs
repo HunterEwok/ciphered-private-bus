@@ -14,6 +14,7 @@ use cpb::device::peers::{PeerLink, PeerMarks};
 use cpb::device::transfers::{Direction, EndReason, TransferId};
 use cpb::status::Status;
 
+use crate::membership_request::issued_code_length;
 use crate::unit_support::*;
 use crate::*;
 
@@ -37,6 +38,107 @@ pub(crate) enum Call {
     Forget { sender: KeyReference, threshold: u32 },
 }
 
+/// What a scripted device holds as the host of its group.
+#[derive(Debug, Default)]
+pub(crate) struct HostSide {
+    /// The open codes: their number on the host, and what they are.
+    pub(crate) codes: Vec<(u32, Vec<u8>)>,
+    pub(crate) last_code: u32,
+    pub(crate) max_codes: usize,
+    pub(crate) waiting: Vec<WaitingDevice>,
+    pub(crate) max_waiting: u32,
+    pub(crate) members: Vec<KeyReference>,
+    pub(crate) suspended: Vec<KeyReference>,
+    /// Why it refuses everything of a host now.
+    pub(crate) fault: Option<Status>,
+    /// Why it opens no code now.
+    pub(crate) code_refusal: Option<CodeNotOpened>,
+    /// The seconds the last code was opened for.
+    pub(crate) seconds: u32,
+}
+
+impl HostSide {
+    fn open(&mut self, seconds: u32, code: &[u8]) -> Result<u32, CodeNotOpened> {
+        self.seconds = seconds;
+        if let Some(reason) = self.code_refusal.or(self.fault.map(CodeNotOpened::Other)) {
+            return Err(reason);
+        }
+        if self.codes.iter().any(|(_, open)| open == code) {
+            return Err(CodeNotOpened::OpenAlready);
+        }
+        if self.codes.len() >= self.max_codes {
+            return Err(CodeNotOpened::NoRoom);
+        }
+        self.last_code = self.last_code.checked_add(1).unwrap();
+        self.codes.push((self.last_code, code.to_vec()));
+        Ok(self.last_code)
+    }
+}
+
+/// A `BootstrappingCode` of the scripted host, as far as its receiver reads it.
+pub(crate) fn issued_code(secret: u8, length: usize) -> Vec<u8> {
+    const HEADER: usize = 7;
+    let mut code = vec![1, 0, 0x0B];
+    code.extend(u32::try_from(length.checked_sub(HEADER).unwrap()).unwrap().to_be_bytes());
+    code.resize(length, secret);
+    code
+}
+
+/// The byte that the secret of the first code of the scripted host is full of.
+pub(crate) const FIRST_SECRET: u8 = 0xC1;
+/// Bytes of such a code in the cipher suite 0x0001.
+pub(crate) const ISSUED_CODE_LENGTH: usize = 172;
+
+impl HostDevice for Scripted {
+    fn issue_code(&mut self, _: u64, seconds: u32, out: &mut [u8]) -> Result<(usize, u32), CodeNotOpened> {
+        let secret = FIRST_SECRET.checked_add(u8::try_from(self.host.last_code).unwrap()).unwrap();
+        let code = issued_code(secret, issued_code_length(self.group.cipher_suite.unwrap()));
+        let code_id = self.host.open(seconds, &code)?;
+        out[..code.len()].copy_from_slice(&code);
+        Ok((code.len(), code_id))
+    }
+
+    fn accept_code(&mut self, _: u64, seconds: u32, code: &[u8]) -> Result<u32, CodeNotOpened> {
+        self.host.open(seconds, code)
+    }
+
+    fn enter_short_code(&mut self, _: u64, seconds: u32, digits: &[u8]) -> Result<u32, CodeNotOpened> {
+        self.host.open(seconds, digits)
+    }
+
+    fn revoke_code(&mut self, _: u64, code_id: u32) -> Result<(), Status> {
+        let place = self.host.codes.iter().position(|(open, _)| *open == code_id).ok_or(Status::InvalidArgument)?;
+        self.host.codes.remove(place);
+        Ok(())
+    }
+
+    fn waiting_device(&self, position: u32) -> Result<Option<WaitingDevice>, Status> {
+        let found = self.host.waiting.get(usize::try_from(position).unwrap());
+        self.host.fault.map_or(Ok(found.copied()), Err)
+    }
+
+    fn max_waiting_devices(&self) -> u32 {
+        self.host.max_waiting
+    }
+
+    fn group_member(&self, position: u16) -> Result<Option<KeyReference>, Status> {
+        let found = self.host.members.get(usize::from(position));
+        self.host.fault.map_or(Ok(found.copied()), Err)
+    }
+
+    fn suspend_member(&mut self, _: u64, member: &KeyReference) -> Result<(), Status> {
+        self.host.fault.map_or(Ok(()), Err)?;
+        self.host.suspended.push(*member);
+        Ok(())
+    }
+
+    fn cancel_suspension(&mut self, _: u64, member: &KeyReference) -> Result<(), Status> {
+        self.host.fault.map_or(Ok(()), Err)?;
+        self.host.suspended.retain(|suspended| suspended != member);
+        Ok(())
+    }
+}
+
 pub(crate) struct Scripted {
     pub(crate) state: DeviceState,
     pub(crate) group: GroupData,
@@ -48,6 +150,8 @@ pub(crate) struct Scripted {
     pub(crate) open_results: VecDeque<Status>,
     /// The next results of `set_receive_limit`; `Ok` once there are none.
     pub(crate) limit_results: VecDeque<Status>,
+    /// What it holds as the host.
+    pub(crate) host: HostSide,
     payload: Vec<u8>,
     /// The payload is lent until the next call of any other function (`api.md` 2.6).
     lent: Cell<bool>,
@@ -74,6 +178,7 @@ impl Scripted {
             data_results: VecDeque::new(),
             open_results: VecDeque::new(),
             limit_results: VecDeque::new(),
+            host: HostSide::default(),
             payload: Vec::new(),
             lent: Cell::new(false),
             last_number: 0,
@@ -279,7 +384,7 @@ pub(crate) fn request(
         responder_boot_count,
         max_response_length,
     };
-    written(|buffer| message::write_request(buffer, &header, body))
+    written(|buffer| message::write_request(buffer, &header, [body, &[]]))
 }
 
 pub(crate) fn error(exchange_number: u32, code: ErrorCode, cause: Option<LogCause>) -> Vec<u8> {

@@ -62,7 +62,11 @@ packet of the format and holds the cryptography of the six cipher suites. The co
 device on top of them runs the sessions, pipes and transfers of group members, and on the host also
 bootstrapping, updates of the group state, owner key updates and group closure.
 
-To try the bus in two terminals of one computer, or on two computers, see the example application
+To see how an application uses the bus, read the example in one file,
+[two_devices.rs](crates/cpb-application-protocols/examples/two_devices.rs): a phone joins the group
+of a camera, sends it a command, and gets a picture as an object, with both devices in one process.
+`cargo run -p ciphered-private-bus-protocols --example two_devices` runs it. To try the bus in two
+terminals of one computer, or on two computers, see the example application
 [cpb-tcp-example](crates/cpb-tcp-example/README.md).
 
 ## Repository layout

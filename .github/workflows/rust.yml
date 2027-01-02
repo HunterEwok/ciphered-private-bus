@@ -210,6 +210,12 @@ jobs:
       # Whether an error shows its cause on the screen follows the build too.
       - name: Test the example application in a release build
         run: cargo test -p cpb-tcp-example --release --locked
+      # The example in one file is an application of its own: it ends with an error if the two devices do not
+      # understand each other or a message on the way can be read.
+      - name: Run the example of two devices in one file
+        run: |
+          cargo run -p ciphered-private-bus-protocols --example two_devices --locked
+          cargo run -p ciphered-private-bus-protocols --example two_devices --release --locked
       # The core builds and passes with no cipher suite switched on.
       - name: Test the core without any suite
         run: cargo test -p ciphered-private-bus --locked --no-default-features

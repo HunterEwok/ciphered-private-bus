@@ -11,15 +11,15 @@ use std::slice::from_ref;
 
 use cpb_application_protocols_sys::{cpb_exchange_outcome, cpb_request_mode, cpb_transfer_receipt};
 use cpb_application_protocols_tests::messages::{
-    DEVICE_DESCRIPTION, Description, ECHO, EXCHANGE_HEADER_LENGTH, Entry, ExchangeId, MAX_PAYLOAD_LENGTH, Message,
-    Request, TRANSFER_RECEIPT, TransferName, code, description_request, hex, kind,
+    DEVICE_DESCRIPTION, Description, ECHO, EXCHANGE_HEADER_LENGTH, Entry, ExchangeId, Message, Request,
+    TRANSFER_RECEIPT, TransferName, code, description_request, hex, kind,
 };
 use cpb_application_protocols_tests::protocols::{AT_MOST_ONCE, Detail, Ended, IDEMPOTENT, ProtocolsEvent};
-use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, lamp_body, told, told_outcome};
+use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, changed, lamp_body, one_of, told, told_outcome};
 use cpb_application_protocols_tests::stand::{FILES, LAMP, LAMP_NAME, SENSOR, Stand, everything};
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
-use cpb_conformance::fuzz::{Watchdog, inputs, mutate, progress, run_seed, to_repeat};
+use cpb_conformance::fuzz::{Watchdog, inputs, progress, run_seed, to_repeat};
 use cpb_simulator::Random;
 
 /// The seed the seeds of the runs come from, unless `CPB_FUZZ_SEED` gives another.
@@ -32,20 +32,6 @@ const DESK_LIGHT: u16 = 0x0585;
 const ECHO_DATA: &[u8] = b"ping";
 
 type Outcome = cpb_exchange_outcome;
-
-/// One of `items`.
-fn one_of<'a, Item>(random: &mut Random, items: &'a [Item]) -> Option<&'a Item> {
-    let position = random.below(u64::try_from(items.len()).unwrap_or(1));
-    items.get(usize::try_from(position).unwrap_or_default())
-}
-
-/// A changed copy of one of `seeds`, short enough for one data packet.
-fn changed(random: &mut Random, seeds: &[Vec<u8>]) -> Vec<u8> {
-    let seed = one_of(random, seeds).cloned().unwrap_or_default();
-    let mut bytes = if random.chance(1, 8) { seed } else { mutate(random, &seed, seeds).0 };
-    bytes.truncate(MAX_PAYLOAD_LENGTH);
-    bytes
-}
 
 /// Messages a device sends to another that did not ask it: the seeds of the first fuzzer.
 fn unasked(asker: u32, responder: u32, number: u32) -> Vec<Vec<u8>> {

@@ -9,7 +9,7 @@ use cpb::device::log::KeyReference;
 use crate::log::LogCause;
 use crate::logical_device::LogicalDevice;
 use crate::message::{ErrorCode, ExchangeId, Reader, Writer, write_response};
-use crate::protocols::{ONE_PACKET, is_standard};
+use crate::protocols::{ONE_PACKET, has_own_functions};
 use crate::receiving::Next;
 use crate::refusal::Refusal;
 use crate::transfers::{IncomingTransfer, TransferName, find_open};
@@ -91,7 +91,7 @@ impl ApplicationProtocols<'_> {
         max_transfer_length: u32,
         protocol: u16,
     ) -> Result<TransferName, Refusal> {
-        if is_standard(protocol) || self.form(protocol).is_some() {
+        if has_own_functions(protocol) || self.form(protocol).is_some() {
             return Err(Refusal::UnknownProtocol);
         }
         let state = device.state();
@@ -151,7 +151,7 @@ impl ApplicationProtocols<'_> {
             return Err(Refusal::NotHeld);
         }
         self.discard(&transfer);
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(())
     }
 

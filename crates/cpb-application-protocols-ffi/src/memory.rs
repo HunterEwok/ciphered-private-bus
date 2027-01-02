@@ -47,20 +47,21 @@ struct ProtocolsObject {
 const _: () = assert!(align_of::<ProtocolsObject>() <= MEMORY_ALIGNMENT, "the object fits the alignment of the memory");
 const _: () = assert!(core::mem::offset_of!(ProtocolsObject, mark) == 0, "the mark is the first field");
 
-/// Where one table lies in the memory.
+/// Where one table lies in the memory of the caller.
 #[derive(Clone, Copy, Debug)]
-struct TablePlace {
+pub(crate) struct TablePlace {
     offset: usize,
     count: usize,
 }
 
 /// Lays tables one behind the other.
-struct LayoutWriter {
-    end: usize,
+pub(crate) struct LayoutWriter {
+    /// The bytes laid out so far.
+    pub(crate) end: usize,
 }
 
 impl LayoutWriter {
-    fn table<T>(&mut self, count: usize) -> Option<TablePlace> {
+    pub(crate) fn table<T>(&mut self, count: usize) -> Option<TablePlace> {
         const { assert!(align_of::<T>() <= MEMORY_ALIGNMENT, "every table fits the alignment of the memory") };
         let offset = self.end.checked_next_multiple_of(align_of::<T>())?;
         self.end = offset.checked_add(count.checked_mul(size_of::<T>())?)?;
@@ -165,9 +166,9 @@ impl Config {
 /// # Safety
 ///
 /// The entries at `place` lie in `memory`, aligned, and nothing else uses them for the life of the
-/// protocols.
-#[allow(unsafe_code, reason = "places a table of the protocols in the memory the caller gives")]
-unsafe fn place_table<T: Default>(memory: *mut c_void, place: TablePlace) -> &'static mut [T] {
+/// object that gets the table.
+#[allow(unsafe_code, reason = "places a table in the memory the caller gives")]
+pub(crate) unsafe fn place_table<T: Default>(memory: *mut c_void, place: TablePlace) -> &'static mut [T] {
     // SAFETY: the caller keeps the contract of `# Safety`; every entry is written before it is read.
     unsafe {
         let first = memory.byte_add(place.offset).cast::<MaybeUninit<T>>();
@@ -259,6 +260,11 @@ unsafe fn live_object(handle: *const ProtocolsHandle) -> Result<*mut ProtocolsOb
 /// The value of the header for a result.
 pub(crate) fn value_of(result: Result<(), Failure>) -> u32 {
     result.map_or_else(Failure::status, |()| ProtocolsStatus::Ok).value()
+}
+
+/// Runs `work` and gives its status as the header's value.
+pub(crate) fn status_of(work: impl FnOnce() -> Result<(), Failure>) -> u32 {
+    value_of(work())
 }
 
 /// Runs `work` on the protocols behind `handle` and gives its status as the header's value.

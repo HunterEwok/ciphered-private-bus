@@ -4,7 +4,8 @@
 //! The standard application protocols of **Ciphered Private Bus**, as specified in
 //! `docs/spec/application-protocols.md`: the form **Request and Response**, with which an application
 //! builds protocols of its own, and the protocols **Echo**, **Device Description** and **Transfer
-//! Receipt**.
+//! Receipt**; and the protocols **Object Transfer** of `docs/spec/object-transfer.md` and **Membership
+//! Request** of `docs/spec/membership-request.md`.
 //!
 //! The crate stands between the core of the bus (the crate `cpb`) and an application, and uses the
 //! core only through its public interface. It is a state machine without input or output, without a
@@ -31,13 +32,22 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+mod application_data;
 mod description;
 mod echo;
 mod event;
+mod hash;
+mod host_device;
 mod limits;
 mod log;
 mod logical_device;
+mod membership_host;
+mod membership_record;
+mod membership_request;
 mod message;
+mod object_hash;
+mod object_reading;
+mod object_transfer;
 mod protocols;
 mod receipt;
 mod receiving;
@@ -53,6 +63,8 @@ mod window;
 #[cfg(test)]
 mod unit_any_input;
 #[cfg(test)]
+mod unit_application_data;
+#[cfg(test)]
 mod unit_description;
 #[cfg(test)]
 mod unit_echo;
@@ -63,7 +75,17 @@ mod unit_forgetting;
 #[cfg(test)]
 mod unit_logical_device;
 #[cfg(test)]
+mod unit_membership_host;
+#[cfg(test)]
+mod unit_membership_network;
+#[cfg(test)]
+mod unit_membership_request;
+#[cfg(test)]
 mod unit_message;
+#[cfg(test)]
+mod unit_object_reading;
+#[cfg(test)]
+mod unit_object_transfer;
 #[cfg(test)]
 mod unit_receipt;
 #[cfg(test)]
@@ -85,18 +107,32 @@ use cpb::device::log::KeyReference;
 use cpb::device::names::DiagnosticsMode;
 use cpb::status::Status;
 
+pub use application_data::{
+    APPLICATION_DATA_SALT_LENGTH, ApplicationData, ApplicationDataEntries, ApplicationDataEntry, ApplicationDataState,
+    ApplicationDataWriter, MAX_APPLICATION_DATA_LENGTH, MAX_ENTRY_NAME_LENGTH, change_application_data,
+};
 pub use description::{
     DescriptionTexts, DeviceDescription, DeviceKind, MAX_ASKED_PROTOCOLS, MAX_DESCRIPTION_TEXT_LENGTH,
     MAX_OS_NAME_LENGTH, MAX_OS_VERSION_LENGTH, ProtocolEntries, ProtocolEntry,
 };
 pub use echo::MAX_ECHO_DATA_LENGTH;
 pub use event::{Handled, Outcome, ProtocolEvent, RequestHandle, Unknown};
+pub use host_device::{CodeNotOpened, HostDevice, WaitingDevice};
 pub use limits::{Exception, Limits, Plan, Tables};
 pub use log::{LogCause, LogRecord};
-pub use logical_device::{DeviceState, LogicalDevice, PeerDevice};
+pub use logical_device::{DeviceState, GroupData, LogicalDevice, PeerDevice};
+pub use membership_host::{CodeOrigin, HostedMember, MembershipHost, MembershipNotice, MembershipSettings};
+pub use membership_record::{CodeMeans, MAX_MEMBERSHIP_RECORD_LENGTH};
+pub use membership_request::{CodeState, MEMBERSHIP_REQUEST};
 pub use message::{
     EXCHANGE_HEADER_LENGTH, ErrorCode, ExchangeId, Execution, MAX_DIAGNOSTIC_LENGTH, MAX_EXCHANGE_NUMBER,
     REQUEST_HEADER_LENGTH,
+};
+pub use object_hash::{ObjectHash, ObjectHasher};
+pub use object_reading::{ObjectReading, ReadingStep};
+pub use object_transfer::{
+    MAX_OBJECT_TEXT_LENGTH, NotedOffer, OBJECT_TRANSFER, ObjectOffer, ObjectRequest, ObjectResult, OfferAnswer,
+    READ_RESPONSE_HEADER_LENGTH, object_range_length,
 };
 pub use protocols::{
     DEVICE_DESCRIPTION, ECHO, Form, MAX_PRIVATE_NAME_LENGTH, ModeOfRequest, Notifications, PRIVATE_USE_FIRST,

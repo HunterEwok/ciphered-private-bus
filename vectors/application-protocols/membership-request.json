@@ -1,0 +1,3476 @@
+{
+ "$schema": "../membership-request-schema.json",
+ "messages": [
+  {
+   "id": "example-a.1-request",
+   "section": "A.1",
+   "cipher_suite": 1,
+   "bytes": "01000000070000003c0000000300000001010101000d00000040000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 60
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01000d00000040000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf"
+    }
+   }
+  },
+  {
+   "id": "example-a.1-response",
+   "section": "A.1",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "02000000070000003c",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 60
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "example-a.2-request",
+   "section": "A.2",
+   "cipher_suite": 1,
+   "bytes": "01000000070000003d000000030000000101023331343135393236",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 61
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "31415926"
+    }
+   }
+  },
+  {
+   "id": "example-a.2-error",
+   "section": "A.2",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "03000000070000003d0005",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 61
+    },
+    "code": 5,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "example-a.3-request",
+   "section": "A.3",
+   "cipher_suite": 1,
+   "bytes": "01000000070000003e000000030000000103000000070000003c",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 62
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 60
+     }
+    }
+   }
+  },
+  {
+   "id": "example-a.3-response",
+   "section": "A.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000003e02",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 62
+    },
+    "body": {
+     "state": "awaiting_decision"
+    }
+   }
+  },
+  {
+   "id": "example-a.4-request",
+   "section": "A.4",
+   "cipher_suite": 1,
+   "bytes": "010000000700000040000000030000000104",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 64
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "example-a.4-response",
+   "section": "A.4",
+   "cipher_suite": 1,
+   "answers": "leave",
+   "bytes": "020000000700000040",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 64
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "convey-a-device-code-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010101000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81"
+    }
+   }
+  },
+  {
+   "id": "convey-a-device-code-with-a-later-field-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010101010d000000435f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01010d000000435f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81000102"
+    }
+   }
+  },
+  {
+   "id": "convey-nothing-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "01000000070000004100000003000000010101",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-cut-short-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010101000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-with-a-byte-after-it-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010101000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e8100",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-of-a-later-major-version-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010102000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-code-of-the-kind-of-the-host-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010101000b000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-without-a-form-0x0001",
+   "section": "3.5",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0x00-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010001000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0x03-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010301000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0xff-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101ff01000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-answered-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "020000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "convey-answered-with-a-byte-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "02000000070000004100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "convey-digits-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101023331343135393236",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "31415926"
+    }
+   }
+  },
+  {
+   "id": "convey-digits-with-zeros-first-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101023030303030303031",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "00000001"
+    }
+   }
+  },
+  {
+   "id": "convey-digits-in-order-from-0-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101023031323334353637",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "01234567"
+    }
+   }
+  },
+  {
+   "id": "convey-no-digits-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "01000000070000004100000003000000010102",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-digit-too-few-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001010231343135393236",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-digit-too-many-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "01000000070000004100000003000000010102333134313539323630",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-letter-among-the-digits-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101023134313539323661",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-the-values-of-the-digits-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101020301040105090206",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-only-zeros-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101023030303030303030",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-only-nines-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101023939393939393939",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-digits-in-order-from-1-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101023132333435363738",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-digits-in-order-down-to-1-0x0001",
+   "section": "3.1",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000101023837363534333231",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "issue-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "issue_code"
+    }
+   }
+  },
+  {
+   "id": "issue-with-an-added-field-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000102000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "issue_code"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-a-code-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000a54de9f46e6e6cbe2924356c0a6f5e0cb6cdedca312eb1aafa7c75f01d7411e71400010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a3bcb02727f49fa06da53aedeb37f68c7977f78ee958e5ed23f94e75f330a92f9",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "code": "01000b000000a54de9f46e6e6cbe2924356c0a6f5e0cb6cdedca312eb1aafa7c75f01d7411e71400010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a3bcb02727f49fa06da53aedeb37f68c7977f78ee958e5ed23f94e75f330a92f9"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-a-code-with-a-later-field-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101010b000000a84de9f46e6e6cbe2924356c0a6f5e0cb6cdedca312eb1aafa7c75f01d7411e71400010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a3bcb02727f49fa06da53aedeb37f68c7977f78ee958e5ed23f94e75f330a92f9000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "code": "01010b000000a84de9f46e6e6cbe2924356c0a6f5e0cb6cdedca312eb1aafa7c75f01d7411e71400010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a3bcb02727f49fa06da53aedeb37f68c7977f78ee958e5ed23f94e75f330a92f9000102"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-nothing-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "answers": "issue_code",
+   "bytes": "020000000700000041",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-cut-short-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000a54de9f46e6e6cbe2924356c0a6f5e0cb6cdedca312eb1aafa7c75f01d7411e71400010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a3bcb02727f49fa06da53aedeb37f68c7977f78ee958e5ed23f94e75f330a92",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-with-a-byte-after-it-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000a54de9f46e6e6cbe2924356c0a6f5e0cb6cdedca312eb1aafa7c75f01d7411e71400010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a3bcb02727f49fa06da53aedeb37f68c7977f78ee958e5ed23f94e75f330a92f900",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-of-a-later-major-version-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "answers": "issue_code",
+   "bytes": "02000000070000004102000b000000a54de9f46e6e6cbe2924356c0a6f5e0cb6cdedca312eb1aafa7c75f01d7411e71400010457b3fd78c9e865336bfcf95b1e7ebdcb53932bc2c62808968710751c33c408ff7920e61254d588d0e4c065078e82843be77417b635e998548e1ac5d40ffea4570001aee5e1f0a574bbf4371d0623b03018ff4c2e949e5bd4c788753d50b595393c4a3bcb02727f49fa06da53aedeb37f68c7977f78ee958e5ed23f94e75f330a92f9",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-of-a-new-device-0x0001",
+   "section": "3.2",
+   "cipher_suite": 1,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "state-of-a-code-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001030000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 65
+     }
+    }
+   }
+  },
+  {
+   "id": "state-of-the-last-exchange-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000103ffffffffffffffff",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 4294967295,
+      "exchange_number": 4294967295
+     }
+    }
+   }
+  },
+  {
+   "id": "state-with-an-added-field-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001030000000700000041000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 65
+     }
+    }
+   }
+  },
+  {
+   "id": "state-with-0-bytes-of-its-exchange-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000103",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "state-with-7-bytes-of-its-exchange-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "bytes": "01000000070000004100000003000000010300000007000000",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "state-open-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004101",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "open"
+    }
+   }
+  },
+  {
+   "id": "state-awaiting-decision-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "awaiting_decision"
+    }
+   }
+  },
+  {
+   "id": "state-admitted-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004103",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "admitted"
+    }
+   }
+  },
+  {
+   "id": "state-refused-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004104",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "refused"
+    }
+   }
+  },
+  {
+   "id": "state-expired-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004105",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "expired"
+    }
+   }
+  },
+  {
+   "id": "state-checks-failed-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004106",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "checks_failed"
+    }
+   }
+  },
+  {
+   "id": "state-revoked-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004107",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "revoked"
+    }
+   }
+  },
+  {
+   "id": "state-unknown-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004108",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0x00-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004100",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0x09-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004109",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0xff-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "020000000700000041ff",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-answered-with-an-added-field-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "02000000070000004103000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "admitted"
+    }
+   }
+  },
+  {
+   "id": "state-answered-with-nothing-0x0001",
+   "section": "3.3",
+   "cipher_suite": 1,
+   "answers": "code_state",
+   "bytes": "020000000700000041",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "leave-0x0001",
+   "section": "3.4",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000104",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "leave-with-an-added-field-0x0001",
+   "section": "3.4",
+   "cipher_suite": 1,
+   "bytes": "010000000700000041000000030000000104000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "leave-answered-0x0001",
+   "section": "3.4",
+   "cipher_suite": 1,
+   "answers": "leave",
+   "bytes": "020000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "leave-answered-with-a-byte-0x0001",
+   "section": "3.4",
+   "cipher_suite": 1,
+   "answers": "leave",
+   "bytes": "02000000070000004100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "request-without-an-operation-0x0001",
+   "section": "3.5",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0x00-0x0001",
+   "section": "3",
+   "cipher_suite": 1,
+   "bytes": "01000000070000004100000003000000010001000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0x05-0x0001",
+   "section": "3",
+   "cipher_suite": 1,
+   "bytes": "01000000070000004100000003000000010501000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0xff-0x0001",
+   "section": "3",
+   "cipher_suite": 1,
+   "bytes": "0100000007000000410000000300000001ff01000d000000405f1b7cd92612ee293208590d899445e2a5e81ef43fac578c563e4d24bb8ca13c2342cbfa468274851430d3a6f8acb7b2de9fa424bfa0a9581433f13e9ef43e81",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "error-malformed-request-0x0001",
+   "section": "3.5",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410001",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 1,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-not-supported-0x0001",
+   "section": "3.5",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410002",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 2,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-not-allowed-0x0001",
+   "section": "3.5",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410003",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 3,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-busy-0x0001",
+   "section": "3.5",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410005",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 5,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-execution-failed-0x0001",
+   "section": "3.5",
+   "cipher_suite": 1,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410007",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 7,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "notification-0x0001",
+   "section": "3.5",
+   "cipher_suite": 1,
+   "bytes": "04000000070000004104",
+   "outcome": "discard"
+  },
+  {
+   "id": "convey-a-device-code-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010101000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7"
+    }
+   }
+  },
+  {
+   "id": "convey-a-device-code-with-a-later-field-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010101010d00000053037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01010d00000053037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7000102"
+    }
+   }
+  },
+  {
+   "id": "convey-nothing-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "01000000070000004100000003000000010101",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-cut-short-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010101000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052b",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-with-a-byte-after-it-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010101000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd700",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-of-a-later-major-version-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010102000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-code-of-the-kind-of-the-host-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010101000b00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-without-a-form-0x0004",
+   "section": "3.5",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0x00-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010001000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0x03-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010301000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0xff-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101ff01000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-answered-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "answers": "convey_code",
+   "bytes": "020000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "convey-answered-with-a-byte-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "answers": "convey_code",
+   "bytes": "02000000070000004100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "convey-digits-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101023331343135393236",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "31415926"
+    }
+   }
+  },
+  {
+   "id": "convey-digits-with-zeros-first-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101023030303030303031",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "00000001"
+    }
+   }
+  },
+  {
+   "id": "convey-digits-in-order-from-0-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101023031323334353637",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "01234567"
+    }
+   }
+  },
+  {
+   "id": "convey-no-digits-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "01000000070000004100000003000000010102",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-digit-too-few-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001010231343135393236",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-digit-too-many-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "01000000070000004100000003000000010102333134313539323630",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-letter-among-the-digits-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101023134313539323661",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-the-values-of-the-digits-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101020301040105090206",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-only-zeros-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101023030303030303030",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-only-nines-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101023939393939393939",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-digits-in-order-from-1-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101023132333435363738",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-digits-in-order-down-to-1-0x0004",
+   "section": "3.1",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000101023837363534333231",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "issue-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000302",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 3,
+    "body": {
+     "operation": "issue_code"
+    }
+   }
+  },
+  {
+   "id": "issue-with-an-added-field-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000302000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 3,
+    "body": {
+     "operation": "issue_code"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-a-code-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b00000aa4f02d0e6d5968402278675ac73190abfaa45538fb3ac8c4dab7b59850bcee83b300047062630b5690d5418ae90a2536f3c6858979e87d3a5aa66775b95ea62514b2946eef36f6a69e64073534fc9f17227e006a2d8042de33aa863ea0ddcfb372c02fb89e36c1077dc413d91b0e4744c7fb7adef46aed3341b853a2cfd01661aa0a52d4873051005757ba108bcfd364225993178bb803c0e3cbd924d40687b088c766082693c128ba4015f125d46555a4212182f641bdf44f53a09ac1252baf022b5b2acfed9260d8382f648bb041da2618381aa3a1e4dad59eb3bc63a8b9d31ce4722c85adfcd55db9264b628b34038540c7f959ec8eb3da1a8c621c6efac172682a04a1b7811d60c28f7a559fcffbd74575604f5c33925c4fd78a40362720ab81897bb5f2d95716c114811010a159e5a30f1e72f8fd5bfec3cba8494444281d062f227f7c0ac521e059769a067bdbdffc42eeea11734c3f9cdf50b61b9afbe61dd9935e9592cfcad5f4ddbc409fcd5834f3cf78eecaa6d1ea72e58a87e56838d76b47348f434cc3b5f0bcf22f64336ab181efcf114ec1ff8a5c3ef62d696df7b829cacd1bf6cf550da8b00c1243534d038e245bfc067672a817b80f662eeacabab5709b2ee2a63035ece27aafbd9bbb5bfc108318b0e8fa8b7a3711f9ef294f50054976ebe493b26c88f698f70138658dc421cfc58376a224a3a10a0df71dd4ad64d8aebf9e0a32fde43369196a5232cabd0c531ea93e040571d649ff3601d3b0525f46ce27d5f1bf8508c72aa14ba1fffc1d8e215b35fa5c3f9d5dab7a7477105074c9acd3cb95773c91c32973d3c5f33f2a23e1d82e1493c20f4be66839457ae82424f4329a5b4aefed6a74a213b64e0f91e93373a40575ff25073db0804fecced1a5f53c31fb67ad6020be98647314eacc45f3431ea4f4912a5d572fca9fd9b3196fc75c81359e713229d53d823fd675735739770e3d808a89f66feb3e9be2436f027861833176d213a9e30b04524088d2c245082cfbd9ad34bc388afb6d4a2ba7d640d82b309e877abdadce734e8553a68d94cea278192b3761419d542dc4389c94706fa0775623de886d4b0628a9d6dfa38f56cd4e26611d937a3912c394162bba17be9a76266736418f403e7d06bbe017bcaf5ae08a79ab0d1f80d17e8d442f7d5aa89e5aee06c73dda9e8931c74fe04697da31b728d4ca4428d2f1480a11da351fbf28e1657ae424f35e092ed695976b157b768c5f9b47974d6a569493ff8ad4a190e05236cb04bdf7ab6ad2165b58cfe6855caf78a9d3d96c5c5ce5ac0e7298dc7eb8b607cef50bade85f97fb7de2819a0789c7aa4a7ae5668984b313ebd1c309cd43990959b73f179f7fac1538146426329b1bc45428443596b2506acc1d15531dd20afde3a4421af8170796e6df5bef441cad70a277754ce1de79bedb462ad27e714a661de2d1ee4c12771373a9091d76de6a76622343eaa2e4f8ddb47ed3406f416519936917fd0bdee110a926035dfddefa2ac6fd0a71b06b68677f91b3d13823d7319c1553ed466adc6913d4cdf686bfee5da38b29c486c0467d7096d5b482b2235531d8042f21eb19359f04eb39c702351af6a00a15438b9455797c0f02d67b4850413fb3a2ba029e11ab0b3cc9da00b5ad81a17d745e163a8f8d8b310086c1c5ac4db1b82785ee61258244d8acc5d1c065183527ec96f3d31172d74d94129ed33a1b544756fec967720967d2a4ec35056d1be92c315fb488c6cda8f1bee847e657b72672fb2a5644c86d7a2106043f556d16dee9277c01c29263c031905bac76d61dd39c313447a2c86d871cfa5a1029b937a7704d4e22e64a94170be62b9623d21b3d5835f4944e87df59bf89e8322ff74ec0c986dbb852b3c84a71ef77e157f193ad3ca70ed9c08b70b8b801538cbde2450513f27a8fbad5e8d18975e89ced480f90bf4abd1487acd185c376df4387d63f31578a870af55b722f83e0b7a6c36ac270538271a5526c8a0288491c23dc340d73ab388177756a6bf26a1758aabca8f476db31995397ba65bef0df0a28d9714be4192ca209e92718602a58a0c38798ad7fb649758c933a1815fd67bbca2d4acfd2b894f23580e83f5c8f1cc03f722b447ba695b2fb6e5bb9c48cbf92aa8ee04e9ce8f13eeb162e636b4ee4f65094e0f677bd9cb947ad15009aac29d43ca245cc5df7d125087a1a5bf5551b2af51fbd11b24d7189da67263731a00e3c4f0449b08f82a07dda6cf76e065dd7f0dc43427a1003b81699b86cca173ded8499de0333daca7366ebb5f4897acc75863d3284f37971bda8ec24896ed53f6147bb68a4f2b0a4712d94187b65fdd63d2ce9bc540c0736a5daa81d06a87852df4fd0229873063377406f2e0ee0544f1c0363fb66ad321c1da432a0a0c260b880972da7e976ef50db5b599376d5d69022bf75a7246bfe3d5e5f88fa6cd278f18c4364a5714da2f0953eb6128045014e225a5377268c38335e2cc8aa5bc9fe9baa093b413a7ae593166404371525dac65dc1d74e3e3e61e681f12639cad53462d2c248eb5a2ec96bfa18630d31ead032cbd5319f6b5190d8d091414ee7ebdf74df4e54afd88c99bffc7eebde08df5925c93366717b7c9fabe5fd5d3ca3a9410f11249cb50398bd1fb4c3c77997f5d1fc59b93efebbb2a888b0863d1bb32e8338819a781b4e7f8d3c0176cc5c3e6e36f58a10e4dc32ce34b8f1c888d44f7f19fd6e7f3dbd1748d971d162c794ce1df416ab576965ac82ce6de62e6497fe9e3122d6a0020deae7342653fea1a882b6c430b8898e78e244103b6e1971b388efa6af401dbfcb4213823d201d797d25b4bc4b834d4353357cfffdd9c7d106472a680e22a19828944b37c57d7261d85007e5eba82668544c19e0d07f0853695ef8c9ee62dfb48e951bb263f4fe11072048411d7913a424ab9c1059c5fcead908dcf97878c48bd001cceccfd9e5a8a160bab50b87faa75d8cbef8e6cb8e313a334773bfb3433a94ee7f10b6cf3fadd4815c93bb998a002dbf2acc16dc25a9b54d8e0ee7a91cfb078738c5e75f4dd4a763ad0e033834d253d86e42e074e48b9da33a1793831fbe5d57d5b633b29a7ebbc02e069640fa9ee52262a5a280ddddb803b56083d93f26a0cfba6346c83525f785f611ec845eb26d9521c02b4013522e42fca07f795735139de65be8df05b82b5223ef92d9bdb3ef74baed6b682bc3296ef86fd3b8a596056ca7dd89f9111ba1364b05b61fe25d1f9f3b31e496e46a9049884b45abd0d73f5d022a494503d6e1df5c67b792fb35052c21452077b7d96f18f41c2f2c1921d20d2c393ec90d568626da6ec8c6f18b67f78f09f0e292cd32c6c7ba507f078d97ed6ec5f1081276541a6848089cef77db77e673413ee3568fd1764de421b48fb2ca1af2e2f787fc7d5fdd40d3288e429e35d12f81933aa57578bd201dcaa8848f66226038174928e192ffeb9f914fb3cbeeb1aef98782347e6f7bf2b474c6f8c3b1522588c8745dfd2c65c61507b3afe1eddb131891b177f661455243f6d09d2b13c19bb60c2bc5d6a2df9e5ac3ff45cd5441f9033fc3974314a0fe7d98ca33d194d9ad2cf55d29af3b74f53025b57bf184568362e53577a1180f45d613e95772db18a70d7e8cbde3ae02386a5c4f55d029bececfdc3f18a46bf1c09c777f1bcca6ad25efa2bdaed0eac0000145edaf44e12a397c8065131d635e78a6a8469b917a70f525682714f37ad91337a33750d53c9595562952c21a91f787dd8e80acffce7254a04b5b2185ed2f48707d4cbc621e08100fddff23ae61a209d3e8eccaa4b6be6137a9f8c7738d696e50",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "code": "01000b00000aa4f02d0e6d5968402278675ac73190abfaa45538fb3ac8c4dab7b59850bcee83b300047062630b5690d5418ae90a2536f3c6858979e87d3a5aa66775b95ea62514b2946eef36f6a69e64073534fc9f17227e006a2d8042de33aa863ea0ddcfb372c02fb89e36c1077dc413d91b0e4744c7fb7adef46aed3341b853a2cfd01661aa0a52d4873051005757ba108bcfd364225993178bb803c0e3cbd924d40687b088c766082693c128ba4015f125d46555a4212182f641bdf44f53a09ac1252baf022b5b2acfed9260d8382f648bb041da2618381aa3a1e4dad59eb3bc63a8b9d31ce4722c85adfcd55db9264b628b34038540c7f959ec8eb3da1a8c621c6efac172682a04a1b7811d60c28f7a559fcffbd74575604f5c33925c4fd78a40362720ab81897bb5f2d95716c114811010a159e5a30f1e72f8fd5bfec3cba8494444281d062f227f7c0ac521e059769a067bdbdffc42eeea11734c3f9cdf50b61b9afbe61dd9935e9592cfcad5f4ddbc409fcd5834f3cf78eecaa6d1ea72e58a87e56838d76b47348f434cc3b5f0bcf22f64336ab181efcf114ec1ff8a5c3ef62d696df7b829cacd1bf6cf550da8b00c1243534d038e245bfc067672a817b80f662eeacabab5709b2ee2a63035ece27aafbd9bbb5bfc108318b0e8fa8b7a3711f9ef294f50054976ebe493b26c88f698f70138658dc421cfc58376a224a3a10a0df71dd4ad64d8aebf9e0a32fde43369196a5232cabd0c531ea93e040571d649ff3601d3b0525f46ce27d5f1bf8508c72aa14ba1fffc1d8e215b35fa5c3f9d5dab7a7477105074c9acd3cb95773c91c32973d3c5f33f2a23e1d82e1493c20f4be66839457ae82424f4329a5b4aefed6a74a213b64e0f91e93373a40575ff25073db0804fecced1a5f53c31fb67ad6020be98647314eacc45f3431ea4f4912a5d572fca9fd9b3196fc75c81359e713229d53d823fd675735739770e3d808a89f66feb3e9be2436f027861833176d213a9e30b04524088d2c245082cfbd9ad34bc388afb6d4a2ba7d640d82b309e877abdadce734e8553a68d94cea278192b3761419d542dc4389c94706fa0775623de886d4b0628a9d6dfa38f56cd4e26611d937a3912c394162bba17be9a76266736418f403e7d06bbe017bcaf5ae08a79ab0d1f80d17e8d442f7d5aa89e5aee06c73dda9e8931c74fe04697da31b728d4ca4428d2f1480a11da351fbf28e1657ae424f35e092ed695976b157b768c5f9b47974d6a569493ff8ad4a190e05236cb04bdf7ab6ad2165b58cfe6855caf78a9d3d96c5c5ce5ac0e7298dc7eb8b607cef50bade85f97fb7de2819a0789c7aa4a7ae5668984b313ebd1c309cd43990959b73f179f7fac1538146426329b1bc45428443596b2506acc1d15531dd20afde3a4421af8170796e6df5bef441cad70a277754ce1de79bedb462ad27e714a661de2d1ee4c12771373a9091d76de6a76622343eaa2e4f8ddb47ed3406f416519936917fd0bdee110a926035dfddefa2ac6fd0a71b06b68677f91b3d13823d7319c1553ed466adc6913d4cdf686bfee5da38b29c486c0467d7096d5b482b2235531d8042f21eb19359f04eb39c702351af6a00a15438b9455797c0f02d67b4850413fb3a2ba029e11ab0b3cc9da00b5ad81a17d745e163a8f8d8b310086c1c5ac4db1b82785ee61258244d8acc5d1c065183527ec96f3d31172d74d94129ed33a1b544756fec967720967d2a4ec35056d1be92c315fb488c6cda8f1bee847e657b72672fb2a5644c86d7a2106043f556d16dee9277c01c29263c031905bac76d61dd39c313447a2c86d871cfa5a1029b937a7704d4e22e64a94170be62b9623d21b3d5835f4944e87df59bf89e8322ff74ec0c986dbb852b3c84a71ef77e157f193ad3ca70ed9c08b70b8b801538cbde2450513f27a8fbad5e8d18975e89ced480f90bf4abd1487acd185c376df4387d63f31578a870af55b722f83e0b7a6c36ac270538271a5526c8a0288491c23dc340d73ab388177756a6bf26a1758aabca8f476db31995397ba65bef0df0a28d9714be4192ca209e92718602a58a0c38798ad7fb649758c933a1815fd67bbca2d4acfd2b894f23580e83f5c8f1cc03f722b447ba695b2fb6e5bb9c48cbf92aa8ee04e9ce8f13eeb162e636b4ee4f65094e0f677bd9cb947ad15009aac29d43ca245cc5df7d125087a1a5bf5551b2af51fbd11b24d7189da67263731a00e3c4f0449b08f82a07dda6cf76e065dd7f0dc43427a1003b81699b86cca173ded8499de0333daca7366ebb5f4897acc75863d3284f37971bda8ec24896ed53f6147bb68a4f2b0a4712d94187b65fdd63d2ce9bc540c0736a5daa81d06a87852df4fd0229873063377406f2e0ee0544f1c0363fb66ad321c1da432a0a0c260b880972da7e976ef50db5b599376d5d69022bf75a7246bfe3d5e5f88fa6cd278f18c4364a5714da2f0953eb6128045014e225a5377268c38335e2cc8aa5bc9fe9baa093b413a7ae593166404371525dac65dc1d74e3e3e61e681f12639cad53462d2c248eb5a2ec96bfa18630d31ead032cbd5319f6b5190d8d091414ee7ebdf74df4e54afd88c99bffc7eebde08df5925c93366717b7c9fabe5fd5d3ca3a9410f11249cb50398bd1fb4c3c77997f5d1fc59b93efebbb2a888b0863d1bb32e8338819a781b4e7f8d3c0176cc5c3e6e36f58a10e4dc32ce34b8f1c888d44f7f19fd6e7f3dbd1748d971d162c794ce1df416ab576965ac82ce6de62e6497fe9e3122d6a0020deae7342653fea1a882b6c430b8898e78e244103b6e1971b388efa6af401dbfcb4213823d201d797d25b4bc4b834d4353357cfffdd9c7d106472a680e22a19828944b37c57d7261d85007e5eba82668544c19e0d07f0853695ef8c9ee62dfb48e951bb263f4fe11072048411d7913a424ab9c1059c5fcead908dcf97878c48bd001cceccfd9e5a8a160bab50b87faa75d8cbef8e6cb8e313a334773bfb3433a94ee7f10b6cf3fadd4815c93bb998a002dbf2acc16dc25a9b54d8e0ee7a91cfb078738c5e75f4dd4a763ad0e033834d253d86e42e074e48b9da33a1793831fbe5d57d5b633b29a7ebbc02e069640fa9ee52262a5a280ddddb803b56083d93f26a0cfba6346c83525f785f611ec845eb26d9521c02b4013522e42fca07f795735139de65be8df05b82b5223ef92d9bdb3ef74baed6b682bc3296ef86fd3b8a596056ca7dd89f9111ba1364b05b61fe25d1f9f3b31e496e46a9049884b45abd0d73f5d022a494503d6e1df5c67b792fb35052c21452077b7d96f18f41c2f2c1921d20d2c393ec90d568626da6ec8c6f18b67f78f09f0e292cd32c6c7ba507f078d97ed6ec5f1081276541a6848089cef77db77e673413ee3568fd1764de421b48fb2ca1af2e2f787fc7d5fdd40d3288e429e35d12f81933aa57578bd201dcaa8848f66226038174928e192ffeb9f914fb3cbeeb1aef98782347e6f7bf2b474c6f8c3b1522588c8745dfd2c65c61507b3afe1eddb131891b177f661455243f6d09d2b13c19bb60c2bc5d6a2df9e5ac3ff45cd5441f9033fc3974314a0fe7d98ca33d194d9ad2cf55d29af3b74f53025b57bf184568362e53577a1180f45d613e95772db18a70d7e8cbde3ae02386a5c4f55d029bececfdc3f18a46bf1c09c777f1bcca6ad25efa2bdaed0eac0000145edaf44e12a397c8065131d635e78a6a8469b917a70f525682714f37ad91337a33750d53c9595562952c21a91f787dd8e80acffce7254a04b5b2185ed2f48707d4cbc621e08100fddff23ae61a209d3e8eccaa4b6be6137a9f8c7738d696e50"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-a-code-with-a-later-field-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101010b00000aa7f02d0e6d5968402278675ac73190abfaa45538fb3ac8c4dab7b59850bcee83b300047062630b5690d5418ae90a2536f3c6858979e87d3a5aa66775b95ea62514b2946eef36f6a69e64073534fc9f17227e006a2d8042de33aa863ea0ddcfb372c02fb89e36c1077dc413d91b0e4744c7fb7adef46aed3341b853a2cfd01661aa0a52d4873051005757ba108bcfd364225993178bb803c0e3cbd924d40687b088c766082693c128ba4015f125d46555a4212182f641bdf44f53a09ac1252baf022b5b2acfed9260d8382f648bb041da2618381aa3a1e4dad59eb3bc63a8b9d31ce4722c85adfcd55db9264b628b34038540c7f959ec8eb3da1a8c621c6efac172682a04a1b7811d60c28f7a559fcffbd74575604f5c33925c4fd78a40362720ab81897bb5f2d95716c114811010a159e5a30f1e72f8fd5bfec3cba8494444281d062f227f7c0ac521e059769a067bdbdffc42eeea11734c3f9cdf50b61b9afbe61dd9935e9592cfcad5f4ddbc409fcd5834f3cf78eecaa6d1ea72e58a87e56838d76b47348f434cc3b5f0bcf22f64336ab181efcf114ec1ff8a5c3ef62d696df7b829cacd1bf6cf550da8b00c1243534d038e245bfc067672a817b80f662eeacabab5709b2ee2a63035ece27aafbd9bbb5bfc108318b0e8fa8b7a3711f9ef294f50054976ebe493b26c88f698f70138658dc421cfc58376a224a3a10a0df71dd4ad64d8aebf9e0a32fde43369196a5232cabd0c531ea93e040571d649ff3601d3b0525f46ce27d5f1bf8508c72aa14ba1fffc1d8e215b35fa5c3f9d5dab7a7477105074c9acd3cb95773c91c32973d3c5f33f2a23e1d82e1493c20f4be66839457ae82424f4329a5b4aefed6a74a213b64e0f91e93373a40575ff25073db0804fecced1a5f53c31fb67ad6020be98647314eacc45f3431ea4f4912a5d572fca9fd9b3196fc75c81359e713229d53d823fd675735739770e3d808a89f66feb3e9be2436f027861833176d213a9e30b04524088d2c245082cfbd9ad34bc388afb6d4a2ba7d640d82b309e877abdadce734e8553a68d94cea278192b3761419d542dc4389c94706fa0775623de886d4b0628a9d6dfa38f56cd4e26611d937a3912c394162bba17be9a76266736418f403e7d06bbe017bcaf5ae08a79ab0d1f80d17e8d442f7d5aa89e5aee06c73dda9e8931c74fe04697da31b728d4ca4428d2f1480a11da351fbf28e1657ae424f35e092ed695976b157b768c5f9b47974d6a569493ff8ad4a190e05236cb04bdf7ab6ad2165b58cfe6855caf78a9d3d96c5c5ce5ac0e7298dc7eb8b607cef50bade85f97fb7de2819a0789c7aa4a7ae5668984b313ebd1c309cd43990959b73f179f7fac1538146426329b1bc45428443596b2506acc1d15531dd20afde3a4421af8170796e6df5bef441cad70a277754ce1de79bedb462ad27e714a661de2d1ee4c12771373a9091d76de6a76622343eaa2e4f8ddb47ed3406f416519936917fd0bdee110a926035dfddefa2ac6fd0a71b06b68677f91b3d13823d7319c1553ed466adc6913d4cdf686bfee5da38b29c486c0467d7096d5b482b2235531d8042f21eb19359f04eb39c702351af6a00a15438b9455797c0f02d67b4850413fb3a2ba029e11ab0b3cc9da00b5ad81a17d745e163a8f8d8b310086c1c5ac4db1b82785ee61258244d8acc5d1c065183527ec96f3d31172d74d94129ed33a1b544756fec967720967d2a4ec35056d1be92c315fb488c6cda8f1bee847e657b72672fb2a5644c86d7a2106043f556d16dee9277c01c29263c031905bac76d61dd39c313447a2c86d871cfa5a1029b937a7704d4e22e64a94170be62b9623d21b3d5835f4944e87df59bf89e8322ff74ec0c986dbb852b3c84a71ef77e157f193ad3ca70ed9c08b70b8b801538cbde2450513f27a8fbad5e8d18975e89ced480f90bf4abd1487acd185c376df4387d63f31578a870af55b722f83e0b7a6c36ac270538271a5526c8a0288491c23dc340d73ab388177756a6bf26a1758aabca8f476db31995397ba65bef0df0a28d9714be4192ca209e92718602a58a0c38798ad7fb649758c933a1815fd67bbca2d4acfd2b894f23580e83f5c8f1cc03f722b447ba695b2fb6e5bb9c48cbf92aa8ee04e9ce8f13eeb162e636b4ee4f65094e0f677bd9cb947ad15009aac29d43ca245cc5df7d125087a1a5bf5551b2af51fbd11b24d7189da67263731a00e3c4f0449b08f82a07dda6cf76e065dd7f0dc43427a1003b81699b86cca173ded8499de0333daca7366ebb5f4897acc75863d3284f37971bda8ec24896ed53f6147bb68a4f2b0a4712d94187b65fdd63d2ce9bc540c0736a5daa81d06a87852df4fd0229873063377406f2e0ee0544f1c0363fb66ad321c1da432a0a0c260b880972da7e976ef50db5b599376d5d69022bf75a7246bfe3d5e5f88fa6cd278f18c4364a5714da2f0953eb6128045014e225a5377268c38335e2cc8aa5bc9fe9baa093b413a7ae593166404371525dac65dc1d74e3e3e61e681f12639cad53462d2c248eb5a2ec96bfa18630d31ead032cbd5319f6b5190d8d091414ee7ebdf74df4e54afd88c99bffc7eebde08df5925c93366717b7c9fabe5fd5d3ca3a9410f11249cb50398bd1fb4c3c77997f5d1fc59b93efebbb2a888b0863d1bb32e8338819a781b4e7f8d3c0176cc5c3e6e36f58a10e4dc32ce34b8f1c888d44f7f19fd6e7f3dbd1748d971d162c794ce1df416ab576965ac82ce6de62e6497fe9e3122d6a0020deae7342653fea1a882b6c430b8898e78e244103b6e1971b388efa6af401dbfcb4213823d201d797d25b4bc4b834d4353357cfffdd9c7d106472a680e22a19828944b37c57d7261d85007e5eba82668544c19e0d07f0853695ef8c9ee62dfb48e951bb263f4fe11072048411d7913a424ab9c1059c5fcead908dcf97878c48bd001cceccfd9e5a8a160bab50b87faa75d8cbef8e6cb8e313a334773bfb3433a94ee7f10b6cf3fadd4815c93bb998a002dbf2acc16dc25a9b54d8e0ee7a91cfb078738c5e75f4dd4a763ad0e033834d253d86e42e074e48b9da33a1793831fbe5d57d5b633b29a7ebbc02e069640fa9ee52262a5a280ddddb803b56083d93f26a0cfba6346c83525f785f611ec845eb26d9521c02b4013522e42fca07f795735139de65be8df05b82b5223ef92d9bdb3ef74baed6b682bc3296ef86fd3b8a596056ca7dd89f9111ba1364b05b61fe25d1f9f3b31e496e46a9049884b45abd0d73f5d022a494503d6e1df5c67b792fb35052c21452077b7d96f18f41c2f2c1921d20d2c393ec90d568626da6ec8c6f18b67f78f09f0e292cd32c6c7ba507f078d97ed6ec5f1081276541a6848089cef77db77e673413ee3568fd1764de421b48fb2ca1af2e2f787fc7d5fdd40d3288e429e35d12f81933aa57578bd201dcaa8848f66226038174928e192ffeb9f914fb3cbeeb1aef98782347e6f7bf2b474c6f8c3b1522588c8745dfd2c65c61507b3afe1eddb131891b177f661455243f6d09d2b13c19bb60c2bc5d6a2df9e5ac3ff45cd5441f9033fc3974314a0fe7d98ca33d194d9ad2cf55d29af3b74f53025b57bf184568362e53577a1180f45d613e95772db18a70d7e8cbde3ae02386a5c4f55d029bececfdc3f18a46bf1c09c777f1bcca6ad25efa2bdaed0eac0000145edaf44e12a397c8065131d635e78a6a8469b917a70f525682714f37ad91337a33750d53c9595562952c21a91f787dd8e80acffce7254a04b5b2185ed2f48707d4cbc621e08100fddff23ae61a209d3e8eccaa4b6be6137a9f8c7738d696e50000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "code": "01010b00000aa7f02d0e6d5968402278675ac73190abfaa45538fb3ac8c4dab7b59850bcee83b300047062630b5690d5418ae90a2536f3c6858979e87d3a5aa66775b95ea62514b2946eef36f6a69e64073534fc9f17227e006a2d8042de33aa863ea0ddcfb372c02fb89e36c1077dc413d91b0e4744c7fb7adef46aed3341b853a2cfd01661aa0a52d4873051005757ba108bcfd364225993178bb803c0e3cbd924d40687b088c766082693c128ba4015f125d46555a4212182f641bdf44f53a09ac1252baf022b5b2acfed9260d8382f648bb041da2618381aa3a1e4dad59eb3bc63a8b9d31ce4722c85adfcd55db9264b628b34038540c7f959ec8eb3da1a8c621c6efac172682a04a1b7811d60c28f7a559fcffbd74575604f5c33925c4fd78a40362720ab81897bb5f2d95716c114811010a159e5a30f1e72f8fd5bfec3cba8494444281d062f227f7c0ac521e059769a067bdbdffc42eeea11734c3f9cdf50b61b9afbe61dd9935e9592cfcad5f4ddbc409fcd5834f3cf78eecaa6d1ea72e58a87e56838d76b47348f434cc3b5f0bcf22f64336ab181efcf114ec1ff8a5c3ef62d696df7b829cacd1bf6cf550da8b00c1243534d038e245bfc067672a817b80f662eeacabab5709b2ee2a63035ece27aafbd9bbb5bfc108318b0e8fa8b7a3711f9ef294f50054976ebe493b26c88f698f70138658dc421cfc58376a224a3a10a0df71dd4ad64d8aebf9e0a32fde43369196a5232cabd0c531ea93e040571d649ff3601d3b0525f46ce27d5f1bf8508c72aa14ba1fffc1d8e215b35fa5c3f9d5dab7a7477105074c9acd3cb95773c91c32973d3c5f33f2a23e1d82e1493c20f4be66839457ae82424f4329a5b4aefed6a74a213b64e0f91e93373a40575ff25073db0804fecced1a5f53c31fb67ad6020be98647314eacc45f3431ea4f4912a5d572fca9fd9b3196fc75c81359e713229d53d823fd675735739770e3d808a89f66feb3e9be2436f027861833176d213a9e30b04524088d2c245082cfbd9ad34bc388afb6d4a2ba7d640d82b309e877abdadce734e8553a68d94cea278192b3761419d542dc4389c94706fa0775623de886d4b0628a9d6dfa38f56cd4e26611d937a3912c394162bba17be9a76266736418f403e7d06bbe017bcaf5ae08a79ab0d1f80d17e8d442f7d5aa89e5aee06c73dda9e8931c74fe04697da31b728d4ca4428d2f1480a11da351fbf28e1657ae424f35e092ed695976b157b768c5f9b47974d6a569493ff8ad4a190e05236cb04bdf7ab6ad2165b58cfe6855caf78a9d3d96c5c5ce5ac0e7298dc7eb8b607cef50bade85f97fb7de2819a0789c7aa4a7ae5668984b313ebd1c309cd43990959b73f179f7fac1538146426329b1bc45428443596b2506acc1d15531dd20afde3a4421af8170796e6df5bef441cad70a277754ce1de79bedb462ad27e714a661de2d1ee4c12771373a9091d76de6a76622343eaa2e4f8ddb47ed3406f416519936917fd0bdee110a926035dfddefa2ac6fd0a71b06b68677f91b3d13823d7319c1553ed466adc6913d4cdf686bfee5da38b29c486c0467d7096d5b482b2235531d8042f21eb19359f04eb39c702351af6a00a15438b9455797c0f02d67b4850413fb3a2ba029e11ab0b3cc9da00b5ad81a17d745e163a8f8d8b310086c1c5ac4db1b82785ee61258244d8acc5d1c065183527ec96f3d31172d74d94129ed33a1b544756fec967720967d2a4ec35056d1be92c315fb488c6cda8f1bee847e657b72672fb2a5644c86d7a2106043f556d16dee9277c01c29263c031905bac76d61dd39c313447a2c86d871cfa5a1029b937a7704d4e22e64a94170be62b9623d21b3d5835f4944e87df59bf89e8322ff74ec0c986dbb852b3c84a71ef77e157f193ad3ca70ed9c08b70b8b801538cbde2450513f27a8fbad5e8d18975e89ced480f90bf4abd1487acd185c376df4387d63f31578a870af55b722f83e0b7a6c36ac270538271a5526c8a0288491c23dc340d73ab388177756a6bf26a1758aabca8f476db31995397ba65bef0df0a28d9714be4192ca209e92718602a58a0c38798ad7fb649758c933a1815fd67bbca2d4acfd2b894f23580e83f5c8f1cc03f722b447ba695b2fb6e5bb9c48cbf92aa8ee04e9ce8f13eeb162e636b4ee4f65094e0f677bd9cb947ad15009aac29d43ca245cc5df7d125087a1a5bf5551b2af51fbd11b24d7189da67263731a00e3c4f0449b08f82a07dda6cf76e065dd7f0dc43427a1003b81699b86cca173ded8499de0333daca7366ebb5f4897acc75863d3284f37971bda8ec24896ed53f6147bb68a4f2b0a4712d94187b65fdd63d2ce9bc540c0736a5daa81d06a87852df4fd0229873063377406f2e0ee0544f1c0363fb66ad321c1da432a0a0c260b880972da7e976ef50db5b599376d5d69022bf75a7246bfe3d5e5f88fa6cd278f18c4364a5714da2f0953eb6128045014e225a5377268c38335e2cc8aa5bc9fe9baa093b413a7ae593166404371525dac65dc1d74e3e3e61e681f12639cad53462d2c248eb5a2ec96bfa18630d31ead032cbd5319f6b5190d8d091414ee7ebdf74df4e54afd88c99bffc7eebde08df5925c93366717b7c9fabe5fd5d3ca3a9410f11249cb50398bd1fb4c3c77997f5d1fc59b93efebbb2a888b0863d1bb32e8338819a781b4e7f8d3c0176cc5c3e6e36f58a10e4dc32ce34b8f1c888d44f7f19fd6e7f3dbd1748d971d162c794ce1df416ab576965ac82ce6de62e6497fe9e3122d6a0020deae7342653fea1a882b6c430b8898e78e244103b6e1971b388efa6af401dbfcb4213823d201d797d25b4bc4b834d4353357cfffdd9c7d106472a680e22a19828944b37c57d7261d85007e5eba82668544c19e0d07f0853695ef8c9ee62dfb48e951bb263f4fe11072048411d7913a424ab9c1059c5fcead908dcf97878c48bd001cceccfd9e5a8a160bab50b87faa75d8cbef8e6cb8e313a334773bfb3433a94ee7f10b6cf3fadd4815c93bb998a002dbf2acc16dc25a9b54d8e0ee7a91cfb078738c5e75f4dd4a763ad0e033834d253d86e42e074e48b9da33a1793831fbe5d57d5b633b29a7ebbc02e069640fa9ee52262a5a280ddddb803b56083d93f26a0cfba6346c83525f785f611ec845eb26d9521c02b4013522e42fca07f795735139de65be8df05b82b5223ef92d9bdb3ef74baed6b682bc3296ef86fd3b8a596056ca7dd89f9111ba1364b05b61fe25d1f9f3b31e496e46a9049884b45abd0d73f5d022a494503d6e1df5c67b792fb35052c21452077b7d96f18f41c2f2c1921d20d2c393ec90d568626da6ec8c6f18b67f78f09f0e292cd32c6c7ba507f078d97ed6ec5f1081276541a6848089cef77db77e673413ee3568fd1764de421b48fb2ca1af2e2f787fc7d5fdd40d3288e429e35d12f81933aa57578bd201dcaa8848f66226038174928e192ffeb9f914fb3cbeeb1aef98782347e6f7bf2b474c6f8c3b1522588c8745dfd2c65c61507b3afe1eddb131891b177f661455243f6d09d2b13c19bb60c2bc5d6a2df9e5ac3ff45cd5441f9033fc3974314a0fe7d98ca33d194d9ad2cf55d29af3b74f53025b57bf184568362e53577a1180f45d613e95772db18a70d7e8cbde3ae02386a5c4f55d029bececfdc3f18a46bf1c09c777f1bcca6ad25efa2bdaed0eac0000145edaf44e12a397c8065131d635e78a6a8469b917a70f525682714f37ad91337a33750d53c9595562952c21a91f787dd8e80acffce7254a04b5b2185ed2f48707d4cbc621e08100fddff23ae61a209d3e8eccaa4b6be6137a9f8c7738d696e50000102"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-nothing-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "answers": "issue_code",
+   "bytes": "020000000700000041",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-cut-short-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b00000aa4f02d0e6d5968402278675ac73190abfaa45538fb3ac8c4dab7b59850bcee83b300047062630b5690d5418ae90a2536f3c6858979e87d3a5aa66775b95ea62514b2946eef36f6a69e64073534fc9f17227e006a2d8042de33aa863ea0ddcfb372c02fb89e36c1077dc413d91b0e4744c7fb7adef46aed3341b853a2cfd01661aa0a52d4873051005757ba108bcfd364225993178bb803c0e3cbd924d40687b088c766082693c128ba4015f125d46555a4212182f641bdf44f53a09ac1252baf022b5b2acfed9260d8382f648bb041da2618381aa3a1e4dad59eb3bc63a8b9d31ce4722c85adfcd55db9264b628b34038540c7f959ec8eb3da1a8c621c6efac172682a04a1b7811d60c28f7a559fcffbd74575604f5c33925c4fd78a40362720ab81897bb5f2d95716c114811010a159e5a30f1e72f8fd5bfec3cba8494444281d062f227f7c0ac521e059769a067bdbdffc42eeea11734c3f9cdf50b61b9afbe61dd9935e9592cfcad5f4ddbc409fcd5834f3cf78eecaa6d1ea72e58a87e56838d76b47348f434cc3b5f0bcf22f64336ab181efcf114ec1ff8a5c3ef62d696df7b829cacd1bf6cf550da8b00c1243534d038e245bfc067672a817b80f662eeacabab5709b2ee2a63035ece27aafbd9bbb5bfc108318b0e8fa8b7a3711f9ef294f50054976ebe493b26c88f698f70138658dc421cfc58376a224a3a10a0df71dd4ad64d8aebf9e0a32fde43369196a5232cabd0c531ea93e040571d649ff3601d3b0525f46ce27d5f1bf8508c72aa14ba1fffc1d8e215b35fa5c3f9d5dab7a7477105074c9acd3cb95773c91c32973d3c5f33f2a23e1d82e1493c20f4be66839457ae82424f4329a5b4aefed6a74a213b64e0f91e93373a40575ff25073db0804fecced1a5f53c31fb67ad6020be98647314eacc45f3431ea4f4912a5d572fca9fd9b3196fc75c81359e713229d53d823fd675735739770e3d808a89f66feb3e9be2436f027861833176d213a9e30b04524088d2c245082cfbd9ad34bc388afb6d4a2ba7d640d82b309e877abdadce734e8553a68d94cea278192b3761419d542dc4389c94706fa0775623de886d4b0628a9d6dfa38f56cd4e26611d937a3912c394162bba17be9a76266736418f403e7d06bbe017bcaf5ae08a79ab0d1f80d17e8d442f7d5aa89e5aee06c73dda9e8931c74fe04697da31b728d4ca4428d2f1480a11da351fbf28e1657ae424f35e092ed695976b157b768c5f9b47974d6a569493ff8ad4a190e05236cb04bdf7ab6ad2165b58cfe6855caf78a9d3d96c5c5ce5ac0e7298dc7eb8b607cef50bade85f97fb7de2819a0789c7aa4a7ae5668984b313ebd1c309cd43990959b73f179f7fac1538146426329b1bc45428443596b2506acc1d15531dd20afde3a4421af8170796e6df5bef441cad70a277754ce1de79bedb462ad27e714a661de2d1ee4c12771373a9091d76de6a76622343eaa2e4f8ddb47ed3406f416519936917fd0bdee110a926035dfddefa2ac6fd0a71b06b68677f91b3d13823d7319c1553ed466adc6913d4cdf686bfee5da38b29c486c0467d7096d5b482b2235531d8042f21eb19359f04eb39c702351af6a00a15438b9455797c0f02d67b4850413fb3a2ba029e11ab0b3cc9da00b5ad81a17d745e163a8f8d8b310086c1c5ac4db1b82785ee61258244d8acc5d1c065183527ec96f3d31172d74d94129ed33a1b544756fec967720967d2a4ec35056d1be92c315fb488c6cda8f1bee847e657b72672fb2a5644c86d7a2106043f556d16dee9277c01c29263c031905bac76d61dd39c313447a2c86d871cfa5a1029b937a7704d4e22e64a94170be62b9623d21b3d5835f4944e87df59bf89e8322ff74ec0c986dbb852b3c84a71ef77e157f193ad3ca70ed9c08b70b8b801538cbde2450513f27a8fbad5e8d18975e89ced480f90bf4abd1487acd185c376df4387d63f31578a870af55b722f83e0b7a6c36ac270538271a5526c8a0288491c23dc340d73ab388177756a6bf26a1758aabca8f476db31995397ba65bef0df0a28d9714be4192ca209e92718602a58a0c38798ad7fb649758c933a1815fd67bbca2d4acfd2b894f23580e83f5c8f1cc03f722b447ba695b2fb6e5bb9c48cbf92aa8ee04e9ce8f13eeb162e636b4ee4f65094e0f677bd9cb947ad15009aac29d43ca245cc5df7d125087a1a5bf5551b2af51fbd11b24d7189da67263731a00e3c4f0449b08f82a07dda6cf76e065dd7f0dc43427a1003b81699b86cca173ded8499de0333daca7366ebb5f4897acc75863d3284f37971bda8ec24896ed53f6147bb68a4f2b0a4712d94187b65fdd63d2ce9bc540c0736a5daa81d06a87852df4fd0229873063377406f2e0ee0544f1c0363fb66ad321c1da432a0a0c260b880972da7e976ef50db5b599376d5d69022bf75a7246bfe3d5e5f88fa6cd278f18c4364a5714da2f0953eb6128045014e225a5377268c38335e2cc8aa5bc9fe9baa093b413a7ae593166404371525dac65dc1d74e3e3e61e681f12639cad53462d2c248eb5a2ec96bfa18630d31ead032cbd5319f6b5190d8d091414ee7ebdf74df4e54afd88c99bffc7eebde08df5925c93366717b7c9fabe5fd5d3ca3a9410f11249cb50398bd1fb4c3c77997f5d1fc59b93efebbb2a888b0863d1bb32e8338819a781b4e7f8d3c0176cc5c3e6e36f58a10e4dc32ce34b8f1c888d44f7f19fd6e7f3dbd1748d971d162c794ce1df416ab576965ac82ce6de62e6497fe9e3122d6a0020deae7342653fea1a882b6c430b8898e78e244103b6e1971b388efa6af401dbfcb4213823d201d797d25b4bc4b834d4353357cfffdd9c7d106472a680e22a19828944b37c57d7261d85007e5eba82668544c19e0d07f0853695ef8c9ee62dfb48e951bb263f4fe11072048411d7913a424ab9c1059c5fcead908dcf97878c48bd001cceccfd9e5a8a160bab50b87faa75d8cbef8e6cb8e313a334773bfb3433a94ee7f10b6cf3fadd4815c93bb998a002dbf2acc16dc25a9b54d8e0ee7a91cfb078738c5e75f4dd4a763ad0e033834d253d86e42e074e48b9da33a1793831fbe5d57d5b633b29a7ebbc02e069640fa9ee52262a5a280ddddb803b56083d93f26a0cfba6346c83525f785f611ec845eb26d9521c02b4013522e42fca07f795735139de65be8df05b82b5223ef92d9bdb3ef74baed6b682bc3296ef86fd3b8a596056ca7dd89f9111ba1364b05b61fe25d1f9f3b31e496e46a9049884b45abd0d73f5d022a494503d6e1df5c67b792fb35052c21452077b7d96f18f41c2f2c1921d20d2c393ec90d568626da6ec8c6f18b67f78f09f0e292cd32c6c7ba507f078d97ed6ec5f1081276541a6848089cef77db77e673413ee3568fd1764de421b48fb2ca1af2e2f787fc7d5fdd40d3288e429e35d12f81933aa57578bd201dcaa8848f66226038174928e192ffeb9f914fb3cbeeb1aef98782347e6f7bf2b474c6f8c3b1522588c8745dfd2c65c61507b3afe1eddb131891b177f661455243f6d09d2b13c19bb60c2bc5d6a2df9e5ac3ff45cd5441f9033fc3974314a0fe7d98ca33d194d9ad2cf55d29af3b74f53025b57bf184568362e53577a1180f45d613e95772db18a70d7e8cbde3ae02386a5c4f55d029bececfdc3f18a46bf1c09c777f1bcca6ad25efa2bdaed0eac0000145edaf44e12a397c8065131d635e78a6a8469b917a70f525682714f37ad91337a33750d53c9595562952c21a91f787dd8e80acffce7254a04b5b2185ed2f48707d4cbc621e08100fddff23ae61a209d3e8eccaa4b6be6137a9f8c7738d696e",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-with-a-byte-after-it-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b00000aa4f02d0e6d5968402278675ac73190abfaa45538fb3ac8c4dab7b59850bcee83b300047062630b5690d5418ae90a2536f3c6858979e87d3a5aa66775b95ea62514b2946eef36f6a69e64073534fc9f17227e006a2d8042de33aa863ea0ddcfb372c02fb89e36c1077dc413d91b0e4744c7fb7adef46aed3341b853a2cfd01661aa0a52d4873051005757ba108bcfd364225993178bb803c0e3cbd924d40687b088c766082693c128ba4015f125d46555a4212182f641bdf44f53a09ac1252baf022b5b2acfed9260d8382f648bb041da2618381aa3a1e4dad59eb3bc63a8b9d31ce4722c85adfcd55db9264b628b34038540c7f959ec8eb3da1a8c621c6efac172682a04a1b7811d60c28f7a559fcffbd74575604f5c33925c4fd78a40362720ab81897bb5f2d95716c114811010a159e5a30f1e72f8fd5bfec3cba8494444281d062f227f7c0ac521e059769a067bdbdffc42eeea11734c3f9cdf50b61b9afbe61dd9935e9592cfcad5f4ddbc409fcd5834f3cf78eecaa6d1ea72e58a87e56838d76b47348f434cc3b5f0bcf22f64336ab181efcf114ec1ff8a5c3ef62d696df7b829cacd1bf6cf550da8b00c1243534d038e245bfc067672a817b80f662eeacabab5709b2ee2a63035ece27aafbd9bbb5bfc108318b0e8fa8b7a3711f9ef294f50054976ebe493b26c88f698f70138658dc421cfc58376a224a3a10a0df71dd4ad64d8aebf9e0a32fde43369196a5232cabd0c531ea93e040571d649ff3601d3b0525f46ce27d5f1bf8508c72aa14ba1fffc1d8e215b35fa5c3f9d5dab7a7477105074c9acd3cb95773c91c32973d3c5f33f2a23e1d82e1493c20f4be66839457ae82424f4329a5b4aefed6a74a213b64e0f91e93373a40575ff25073db0804fecced1a5f53c31fb67ad6020be98647314eacc45f3431ea4f4912a5d572fca9fd9b3196fc75c81359e713229d53d823fd675735739770e3d808a89f66feb3e9be2436f027861833176d213a9e30b04524088d2c245082cfbd9ad34bc388afb6d4a2ba7d640d82b309e877abdadce734e8553a68d94cea278192b3761419d542dc4389c94706fa0775623de886d4b0628a9d6dfa38f56cd4e26611d937a3912c394162bba17be9a76266736418f403e7d06bbe017bcaf5ae08a79ab0d1f80d17e8d442f7d5aa89e5aee06c73dda9e8931c74fe04697da31b728d4ca4428d2f1480a11da351fbf28e1657ae424f35e092ed695976b157b768c5f9b47974d6a569493ff8ad4a190e05236cb04bdf7ab6ad2165b58cfe6855caf78a9d3d96c5c5ce5ac0e7298dc7eb8b607cef50bade85f97fb7de2819a0789c7aa4a7ae5668984b313ebd1c309cd43990959b73f179f7fac1538146426329b1bc45428443596b2506acc1d15531dd20afde3a4421af8170796e6df5bef441cad70a277754ce1de79bedb462ad27e714a661de2d1ee4c12771373a9091d76de6a76622343eaa2e4f8ddb47ed3406f416519936917fd0bdee110a926035dfddefa2ac6fd0a71b06b68677f91b3d13823d7319c1553ed466adc6913d4cdf686bfee5da38b29c486c0467d7096d5b482b2235531d8042f21eb19359f04eb39c702351af6a00a15438b9455797c0f02d67b4850413fb3a2ba029e11ab0b3cc9da00b5ad81a17d745e163a8f8d8b310086c1c5ac4db1b82785ee61258244d8acc5d1c065183527ec96f3d31172d74d94129ed33a1b544756fec967720967d2a4ec35056d1be92c315fb488c6cda8f1bee847e657b72672fb2a5644c86d7a2106043f556d16dee9277c01c29263c031905bac76d61dd39c313447a2c86d871cfa5a1029b937a7704d4e22e64a94170be62b9623d21b3d5835f4944e87df59bf89e8322ff74ec0c986dbb852b3c84a71ef77e157f193ad3ca70ed9c08b70b8b801538cbde2450513f27a8fbad5e8d18975e89ced480f90bf4abd1487acd185c376df4387d63f31578a870af55b722f83e0b7a6c36ac270538271a5526c8a0288491c23dc340d73ab388177756a6bf26a1758aabca8f476db31995397ba65bef0df0a28d9714be4192ca209e92718602a58a0c38798ad7fb649758c933a1815fd67bbca2d4acfd2b894f23580e83f5c8f1cc03f722b447ba695b2fb6e5bb9c48cbf92aa8ee04e9ce8f13eeb162e636b4ee4f65094e0f677bd9cb947ad15009aac29d43ca245cc5df7d125087a1a5bf5551b2af51fbd11b24d7189da67263731a00e3c4f0449b08f82a07dda6cf76e065dd7f0dc43427a1003b81699b86cca173ded8499de0333daca7366ebb5f4897acc75863d3284f37971bda8ec24896ed53f6147bb68a4f2b0a4712d94187b65fdd63d2ce9bc540c0736a5daa81d06a87852df4fd0229873063377406f2e0ee0544f1c0363fb66ad321c1da432a0a0c260b880972da7e976ef50db5b599376d5d69022bf75a7246bfe3d5e5f88fa6cd278f18c4364a5714da2f0953eb6128045014e225a5377268c38335e2cc8aa5bc9fe9baa093b413a7ae593166404371525dac65dc1d74e3e3e61e681f12639cad53462d2c248eb5a2ec96bfa18630d31ead032cbd5319f6b5190d8d091414ee7ebdf74df4e54afd88c99bffc7eebde08df5925c93366717b7c9fabe5fd5d3ca3a9410f11249cb50398bd1fb4c3c77997f5d1fc59b93efebbb2a888b0863d1bb32e8338819a781b4e7f8d3c0176cc5c3e6e36f58a10e4dc32ce34b8f1c888d44f7f19fd6e7f3dbd1748d971d162c794ce1df416ab576965ac82ce6de62e6497fe9e3122d6a0020deae7342653fea1a882b6c430b8898e78e244103b6e1971b388efa6af401dbfcb4213823d201d797d25b4bc4b834d4353357cfffdd9c7d106472a680e22a19828944b37c57d7261d85007e5eba82668544c19e0d07f0853695ef8c9ee62dfb48e951bb263f4fe11072048411d7913a424ab9c1059c5fcead908dcf97878c48bd001cceccfd9e5a8a160bab50b87faa75d8cbef8e6cb8e313a334773bfb3433a94ee7f10b6cf3fadd4815c93bb998a002dbf2acc16dc25a9b54d8e0ee7a91cfb078738c5e75f4dd4a763ad0e033834d253d86e42e074e48b9da33a1793831fbe5d57d5b633b29a7ebbc02e069640fa9ee52262a5a280ddddb803b56083d93f26a0cfba6346c83525f785f611ec845eb26d9521c02b4013522e42fca07f795735139de65be8df05b82b5223ef92d9bdb3ef74baed6b682bc3296ef86fd3b8a596056ca7dd89f9111ba1364b05b61fe25d1f9f3b31e496e46a9049884b45abd0d73f5d022a494503d6e1df5c67b792fb35052c21452077b7d96f18f41c2f2c1921d20d2c393ec90d568626da6ec8c6f18b67f78f09f0e292cd32c6c7ba507f078d97ed6ec5f1081276541a6848089cef77db77e673413ee3568fd1764de421b48fb2ca1af2e2f787fc7d5fdd40d3288e429e35d12f81933aa57578bd201dcaa8848f66226038174928e192ffeb9f914fb3cbeeb1aef98782347e6f7bf2b474c6f8c3b1522588c8745dfd2c65c61507b3afe1eddb131891b177f661455243f6d09d2b13c19bb60c2bc5d6a2df9e5ac3ff45cd5441f9033fc3974314a0fe7d98ca33d194d9ad2cf55d29af3b74f53025b57bf184568362e53577a1180f45d613e95772db18a70d7e8cbde3ae02386a5c4f55d029bececfdc3f18a46bf1c09c777f1bcca6ad25efa2bdaed0eac0000145edaf44e12a397c8065131d635e78a6a8469b917a70f525682714f37ad91337a33750d53c9595562952c21a91f787dd8e80acffce7254a04b5b2185ed2f48707d4cbc621e08100fddff23ae61a209d3e8eccaa4b6be6137a9f8c7738d696e5000",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-of-a-later-major-version-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "answers": "issue_code",
+   "bytes": "02000000070000004102000b00000aa4f02d0e6d5968402278675ac73190abfaa45538fb3ac8c4dab7b59850bcee83b300047062630b5690d5418ae90a2536f3c6858979e87d3a5aa66775b95ea62514b2946eef36f6a69e64073534fc9f17227e006a2d8042de33aa863ea0ddcfb372c02fb89e36c1077dc413d91b0e4744c7fb7adef46aed3341b853a2cfd01661aa0a52d4873051005757ba108bcfd364225993178bb803c0e3cbd924d40687b088c766082693c128ba4015f125d46555a4212182f641bdf44f53a09ac1252baf022b5b2acfed9260d8382f648bb041da2618381aa3a1e4dad59eb3bc63a8b9d31ce4722c85adfcd55db9264b628b34038540c7f959ec8eb3da1a8c621c6efac172682a04a1b7811d60c28f7a559fcffbd74575604f5c33925c4fd78a40362720ab81897bb5f2d95716c114811010a159e5a30f1e72f8fd5bfec3cba8494444281d062f227f7c0ac521e059769a067bdbdffc42eeea11734c3f9cdf50b61b9afbe61dd9935e9592cfcad5f4ddbc409fcd5834f3cf78eecaa6d1ea72e58a87e56838d76b47348f434cc3b5f0bcf22f64336ab181efcf114ec1ff8a5c3ef62d696df7b829cacd1bf6cf550da8b00c1243534d038e245bfc067672a817b80f662eeacabab5709b2ee2a63035ece27aafbd9bbb5bfc108318b0e8fa8b7a3711f9ef294f50054976ebe493b26c88f698f70138658dc421cfc58376a224a3a10a0df71dd4ad64d8aebf9e0a32fde43369196a5232cabd0c531ea93e040571d649ff3601d3b0525f46ce27d5f1bf8508c72aa14ba1fffc1d8e215b35fa5c3f9d5dab7a7477105074c9acd3cb95773c91c32973d3c5f33f2a23e1d82e1493c20f4be66839457ae82424f4329a5b4aefed6a74a213b64e0f91e93373a40575ff25073db0804fecced1a5f53c31fb67ad6020be98647314eacc45f3431ea4f4912a5d572fca9fd9b3196fc75c81359e713229d53d823fd675735739770e3d808a89f66feb3e9be2436f027861833176d213a9e30b04524088d2c245082cfbd9ad34bc388afb6d4a2ba7d640d82b309e877abdadce734e8553a68d94cea278192b3761419d542dc4389c94706fa0775623de886d4b0628a9d6dfa38f56cd4e26611d937a3912c394162bba17be9a76266736418f403e7d06bbe017bcaf5ae08a79ab0d1f80d17e8d442f7d5aa89e5aee06c73dda9e8931c74fe04697da31b728d4ca4428d2f1480a11da351fbf28e1657ae424f35e092ed695976b157b768c5f9b47974d6a569493ff8ad4a190e05236cb04bdf7ab6ad2165b58cfe6855caf78a9d3d96c5c5ce5ac0e7298dc7eb8b607cef50bade85f97fb7de2819a0789c7aa4a7ae5668984b313ebd1c309cd43990959b73f179f7fac1538146426329b1bc45428443596b2506acc1d15531dd20afde3a4421af8170796e6df5bef441cad70a277754ce1de79bedb462ad27e714a661de2d1ee4c12771373a9091d76de6a76622343eaa2e4f8ddb47ed3406f416519936917fd0bdee110a926035dfddefa2ac6fd0a71b06b68677f91b3d13823d7319c1553ed466adc6913d4cdf686bfee5da38b29c486c0467d7096d5b482b2235531d8042f21eb19359f04eb39c702351af6a00a15438b9455797c0f02d67b4850413fb3a2ba029e11ab0b3cc9da00b5ad81a17d745e163a8f8d8b310086c1c5ac4db1b82785ee61258244d8acc5d1c065183527ec96f3d31172d74d94129ed33a1b544756fec967720967d2a4ec35056d1be92c315fb488c6cda8f1bee847e657b72672fb2a5644c86d7a2106043f556d16dee9277c01c29263c031905bac76d61dd39c313447a2c86d871cfa5a1029b937a7704d4e22e64a94170be62b9623d21b3d5835f4944e87df59bf89e8322ff74ec0c986dbb852b3c84a71ef77e157f193ad3ca70ed9c08b70b8b801538cbde2450513f27a8fbad5e8d18975e89ced480f90bf4abd1487acd185c376df4387d63f31578a870af55b722f83e0b7a6c36ac270538271a5526c8a0288491c23dc340d73ab388177756a6bf26a1758aabca8f476db31995397ba65bef0df0a28d9714be4192ca209e92718602a58a0c38798ad7fb649758c933a1815fd67bbca2d4acfd2b894f23580e83f5c8f1cc03f722b447ba695b2fb6e5bb9c48cbf92aa8ee04e9ce8f13eeb162e636b4ee4f65094e0f677bd9cb947ad15009aac29d43ca245cc5df7d125087a1a5bf5551b2af51fbd11b24d7189da67263731a00e3c4f0449b08f82a07dda6cf76e065dd7f0dc43427a1003b81699b86cca173ded8499de0333daca7366ebb5f4897acc75863d3284f37971bda8ec24896ed53f6147bb68a4f2b0a4712d94187b65fdd63d2ce9bc540c0736a5daa81d06a87852df4fd0229873063377406f2e0ee0544f1c0363fb66ad321c1da432a0a0c260b880972da7e976ef50db5b599376d5d69022bf75a7246bfe3d5e5f88fa6cd278f18c4364a5714da2f0953eb6128045014e225a5377268c38335e2cc8aa5bc9fe9baa093b413a7ae593166404371525dac65dc1d74e3e3e61e681f12639cad53462d2c248eb5a2ec96bfa18630d31ead032cbd5319f6b5190d8d091414ee7ebdf74df4e54afd88c99bffc7eebde08df5925c93366717b7c9fabe5fd5d3ca3a9410f11249cb50398bd1fb4c3c77997f5d1fc59b93efebbb2a888b0863d1bb32e8338819a781b4e7f8d3c0176cc5c3e6e36f58a10e4dc32ce34b8f1c888d44f7f19fd6e7f3dbd1748d971d162c794ce1df416ab576965ac82ce6de62e6497fe9e3122d6a0020deae7342653fea1a882b6c430b8898e78e244103b6e1971b388efa6af401dbfcb4213823d201d797d25b4bc4b834d4353357cfffdd9c7d106472a680e22a19828944b37c57d7261d85007e5eba82668544c19e0d07f0853695ef8c9ee62dfb48e951bb263f4fe11072048411d7913a424ab9c1059c5fcead908dcf97878c48bd001cceccfd9e5a8a160bab50b87faa75d8cbef8e6cb8e313a334773bfb3433a94ee7f10b6cf3fadd4815c93bb998a002dbf2acc16dc25a9b54d8e0ee7a91cfb078738c5e75f4dd4a763ad0e033834d253d86e42e074e48b9da33a1793831fbe5d57d5b633b29a7ebbc02e069640fa9ee52262a5a280ddddb803b56083d93f26a0cfba6346c83525f785f611ec845eb26d9521c02b4013522e42fca07f795735139de65be8df05b82b5223ef92d9bdb3ef74baed6b682bc3296ef86fd3b8a596056ca7dd89f9111ba1364b05b61fe25d1f9f3b31e496e46a9049884b45abd0d73f5d022a494503d6e1df5c67b792fb35052c21452077b7d96f18f41c2f2c1921d20d2c393ec90d568626da6ec8c6f18b67f78f09f0e292cd32c6c7ba507f078d97ed6ec5f1081276541a6848089cef77db77e673413ee3568fd1764de421b48fb2ca1af2e2f787fc7d5fdd40d3288e429e35d12f81933aa57578bd201dcaa8848f66226038174928e192ffeb9f914fb3cbeeb1aef98782347e6f7bf2b474c6f8c3b1522588c8745dfd2c65c61507b3afe1eddb131891b177f661455243f6d09d2b13c19bb60c2bc5d6a2df9e5ac3ff45cd5441f9033fc3974314a0fe7d98ca33d194d9ad2cf55d29af3b74f53025b57bf184568362e53577a1180f45d613e95772db18a70d7e8cbde3ae02386a5c4f55d029bececfdc3f18a46bf1c09c777f1bcca6ad25efa2bdaed0eac0000145edaf44e12a397c8065131d635e78a6a8469b917a70f525682714f37ad91337a33750d53c9595562952c21a91f787dd8e80acffce7254a04b5b2185ed2f48707d4cbc621e08100fddff23ae61a209d3e8eccaa4b6be6137a9f8c7738d696e50",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-of-a-new-device-0x0004",
+   "section": "3.2",
+   "cipher_suite": 4,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "state-of-a-code-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001030000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 65
+     }
+    }
+   }
+  },
+  {
+   "id": "state-of-the-last-exchange-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000103ffffffffffffffff",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 4294967295,
+      "exchange_number": 4294967295
+     }
+    }
+   }
+  },
+  {
+   "id": "state-with-an-added-field-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001030000000700000041000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 65
+     }
+    }
+   }
+  },
+  {
+   "id": "state-with-0-bytes-of-its-exchange-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000103",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "state-with-7-bytes-of-its-exchange-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "bytes": "01000000070000004100000003000000010300000007000000",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "state-open-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004101",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "open"
+    }
+   }
+  },
+  {
+   "id": "state-awaiting-decision-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "awaiting_decision"
+    }
+   }
+  },
+  {
+   "id": "state-admitted-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004103",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "admitted"
+    }
+   }
+  },
+  {
+   "id": "state-refused-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004104",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "refused"
+    }
+   }
+  },
+  {
+   "id": "state-expired-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004105",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "expired"
+    }
+   }
+  },
+  {
+   "id": "state-checks-failed-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004106",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "checks_failed"
+    }
+   }
+  },
+  {
+   "id": "state-revoked-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004107",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "revoked"
+    }
+   }
+  },
+  {
+   "id": "state-unknown-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004108",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0x00-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004100",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0x09-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004109",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0xff-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "020000000700000041ff",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-answered-with-an-added-field-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "02000000070000004103000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "admitted"
+    }
+   }
+  },
+  {
+   "id": "state-answered-with-nothing-0x0004",
+   "section": "3.3",
+   "cipher_suite": 4,
+   "answers": "code_state",
+   "bytes": "020000000700000041",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "leave-0x0004",
+   "section": "3.4",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000104",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "leave-with-an-added-field-0x0004",
+   "section": "3.4",
+   "cipher_suite": 4,
+   "bytes": "010000000700000041000000030000000104000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "leave-answered-0x0004",
+   "section": "3.4",
+   "cipher_suite": 4,
+   "answers": "leave",
+   "bytes": "020000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "leave-answered-with-a-byte-0x0004",
+   "section": "3.4",
+   "cipher_suite": 4,
+   "answers": "leave",
+   "bytes": "02000000070000004100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "request-without-an-operation-0x0004",
+   "section": "3.5",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0x00-0x0004",
+   "section": "3",
+   "cipher_suite": 4,
+   "bytes": "01000000070000004100000003000000010001000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0x05-0x0004",
+   "section": "3",
+   "cipher_suite": 4,
+   "bytes": "01000000070000004100000003000000010501000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0xff-0x0004",
+   "section": "3",
+   "cipher_suite": 4,
+   "bytes": "0100000007000000410000000300000001ff01000d00000050037a16860849ed61e77c4f8db64fa807635d3229f132aff9b8d6884075b6119d8e783da91646a3a04c1164e3fa083f1c4f0af23ef9805227473b02c8aa1ebc458a0e21981ef3c0dcc4d1c29953052bd7",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "error-malformed-request-0x0004",
+   "section": "3.5",
+   "cipher_suite": 4,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410001",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 1,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-not-supported-0x0004",
+   "section": "3.5",
+   "cipher_suite": 4,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410002",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 2,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-not-allowed-0x0004",
+   "section": "3.5",
+   "cipher_suite": 4,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410003",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 3,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-busy-0x0004",
+   "section": "3.5",
+   "cipher_suite": 4,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410005",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 5,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-execution-failed-0x0004",
+   "section": "3.5",
+   "cipher_suite": 4,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410007",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 7,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "notification-0x0004",
+   "section": "3.5",
+   "cipher_suite": 4,
+   "bytes": "04000000070000004104",
+   "outcome": "discard"
+  },
+  {
+   "id": "convey-a-device-code-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010101000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661"
+    }
+   }
+  },
+  {
+   "id": "convey-a-device-code-with-a-later-field-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010101010d000000436acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01010d000000436acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661000102"
+    }
+   }
+  },
+  {
+   "id": "convey-nothing-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "01000000070000004100000003000000010101",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-cut-short-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010101000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e066",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-with-a-byte-after-it-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010101000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e0666100",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-of-a-later-major-version-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010102000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-code-of-the-kind-of-the-host-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010101000b000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-without-a-form-0x0005",
+   "section": "3.5",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0x00-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010001000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0x03-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010301000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0xff-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101ff01000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-answered-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "answers": "convey_code",
+   "bytes": "020000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "convey-answered-with-a-byte-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "answers": "convey_code",
+   "bytes": "02000000070000004100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "convey-digits-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101023331343135393236353335",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "31415926535"
+    }
+   }
+  },
+  {
+   "id": "convey-digits-with-zeros-first-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101023030303030303030303031",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "00000000001"
+    }
+   }
+  },
+  {
+   "id": "convey-digits-in-order-from-0-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101023031323334353637383930",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "short_code",
+     "digits": "01234567890"
+    }
+   }
+  },
+  {
+   "id": "convey-no-digits-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "01000000070000004100000003000000010102",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-digit-too-few-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001010231343135393236353335",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-digit-too-many-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "01000000070000004100000003000000010102333134313539323635333530",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-letter-among-the-digits-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101023134313539323635333561",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-the-values-of-the-digits-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101020301040105090206050305",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-only-zeros-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101023030303030303030303030",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-only-nines-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101023939393939393939393939",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-digits-in-order-from-1-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101023132333435363738393031",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-digits-in-order-down-to-1-0x0005",
+   "section": "3.1",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000101023130393837363534333231",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "issue-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "issue_code"
+    }
+   }
+  },
+  {
+   "id": "issue-with-an-added-field-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000102000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "issue_code"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-a-code-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000e4b73d1c7156cedce00f7c3a1be3675467f5f53d958ee33b941b39fcd1fb495bc400056b982dd5ac7c80f9e0515ae9d12d6edecb8e493cba2307c49a3504c4fff93c0ce049201a3742489fd0cc2880e811c2b82b008135553ab2ee1eeae9807e6d5c34d9a82f350ae5c1e2223739ff2e6d6e03d27025458b7cbf6991b975a79b495289f5dbaa14c1b0bd4fc111108813be701e9434300985c4290682ffd8c63f44f47f0001e0950f58ddb46aaca68bea52729b933c38d716957e01c749fad6866d14150248333c68d90bac7eba0d9443c6bb97be76a985d372a1344f7e76b340b3f27fc102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "code": "01000b000000e4b73d1c7156cedce00f7c3a1be3675467f5f53d958ee33b941b39fcd1fb495bc400056b982dd5ac7c80f9e0515ae9d12d6edecb8e493cba2307c49a3504c4fff93c0ce049201a3742489fd0cc2880e811c2b82b008135553ab2ee1eeae9807e6d5c34d9a82f350ae5c1e2223739ff2e6d6e03d27025458b7cbf6991b975a79b495289f5dbaa14c1b0bd4fc111108813be701e9434300985c4290682ffd8c63f44f47f0001e0950f58ddb46aaca68bea52729b933c38d716957e01c749fad6866d14150248333c68d90bac7eba0d9443c6bb97be76a985d372a1344f7e76b340b3f27fc102"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-a-code-with-a-later-field-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101010b000000e7b73d1c7156cedce00f7c3a1be3675467f5f53d958ee33b941b39fcd1fb495bc400056b982dd5ac7c80f9e0515ae9d12d6edecb8e493cba2307c49a3504c4fff93c0ce049201a3742489fd0cc2880e811c2b82b008135553ab2ee1eeae9807e6d5c34d9a82f350ae5c1e2223739ff2e6d6e03d27025458b7cbf6991b975a79b495289f5dbaa14c1b0bd4fc111108813be701e9434300985c4290682ffd8c63f44f47f0001e0950f58ddb46aaca68bea52729b933c38d716957e01c749fad6866d14150248333c68d90bac7eba0d9443c6bb97be76a985d372a1344f7e76b340b3f27fc102000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "code": "01010b000000e7b73d1c7156cedce00f7c3a1be3675467f5f53d958ee33b941b39fcd1fb495bc400056b982dd5ac7c80f9e0515ae9d12d6edecb8e493cba2307c49a3504c4fff93c0ce049201a3742489fd0cc2880e811c2b82b008135553ab2ee1eeae9807e6d5c34d9a82f350ae5c1e2223739ff2e6d6e03d27025458b7cbf6991b975a79b495289f5dbaa14c1b0bd4fc111108813be701e9434300985c4290682ffd8c63f44f47f0001e0950f58ddb46aaca68bea52729b933c38d716957e01c749fad6866d14150248333c68d90bac7eba0d9443c6bb97be76a985d372a1344f7e76b340b3f27fc102000102"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-nothing-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "answers": "issue_code",
+   "bytes": "020000000700000041",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-cut-short-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000e4b73d1c7156cedce00f7c3a1be3675467f5f53d958ee33b941b39fcd1fb495bc400056b982dd5ac7c80f9e0515ae9d12d6edecb8e493cba2307c49a3504c4fff93c0ce049201a3742489fd0cc2880e811c2b82b008135553ab2ee1eeae9807e6d5c34d9a82f350ae5c1e2223739ff2e6d6e03d27025458b7cbf6991b975a79b495289f5dbaa14c1b0bd4fc111108813be701e9434300985c4290682ffd8c63f44f47f0001e0950f58ddb46aaca68bea52729b933c38d716957e01c749fad6866d14150248333c68d90bac7eba0d9443c6bb97be76a985d372a1344f7e76b340b3f27fc1",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-with-a-byte-after-it-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000e4b73d1c7156cedce00f7c3a1be3675467f5f53d958ee33b941b39fcd1fb495bc400056b982dd5ac7c80f9e0515ae9d12d6edecb8e493cba2307c49a3504c4fff93c0ce049201a3742489fd0cc2880e811c2b82b008135553ab2ee1eeae9807e6d5c34d9a82f350ae5c1e2223739ff2e6d6e03d27025458b7cbf6991b975a79b495289f5dbaa14c1b0bd4fc111108813be701e9434300985c4290682ffd8c63f44f47f0001e0950f58ddb46aaca68bea52729b933c38d716957e01c749fad6866d14150248333c68d90bac7eba0d9443c6bb97be76a985d372a1344f7e76b340b3f27fc10200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-of-a-later-major-version-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "answers": "issue_code",
+   "bytes": "02000000070000004102000b000000e4b73d1c7156cedce00f7c3a1be3675467f5f53d958ee33b941b39fcd1fb495bc400056b982dd5ac7c80f9e0515ae9d12d6edecb8e493cba2307c49a3504c4fff93c0ce049201a3742489fd0cc2880e811c2b82b008135553ab2ee1eeae9807e6d5c34d9a82f350ae5c1e2223739ff2e6d6e03d27025458b7cbf6991b975a79b495289f5dbaa14c1b0bd4fc111108813be701e9434300985c4290682ffd8c63f44f47f0001e0950f58ddb46aaca68bea52729b933c38d716957e01c749fad6866d14150248333c68d90bac7eba0d9443c6bb97be76a985d372a1344f7e76b340b3f27fc102",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-of-a-new-device-0x0005",
+   "section": "3.2",
+   "cipher_suite": 5,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "state-of-a-code-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001030000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 65
+     }
+    }
+   }
+  },
+  {
+   "id": "state-of-the-last-exchange-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000103ffffffffffffffff",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 4294967295,
+      "exchange_number": 4294967295
+     }
+    }
+   }
+  },
+  {
+   "id": "state-with-an-added-field-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001030000000700000041000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 65
+     }
+    }
+   }
+  },
+  {
+   "id": "state-with-0-bytes-of-its-exchange-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000103",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "state-with-7-bytes-of-its-exchange-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "bytes": "01000000070000004100000003000000010300000007000000",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "state-open-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004101",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "open"
+    }
+   }
+  },
+  {
+   "id": "state-awaiting-decision-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "awaiting_decision"
+    }
+   }
+  },
+  {
+   "id": "state-admitted-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004103",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "admitted"
+    }
+   }
+  },
+  {
+   "id": "state-refused-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004104",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "refused"
+    }
+   }
+  },
+  {
+   "id": "state-expired-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004105",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "expired"
+    }
+   }
+  },
+  {
+   "id": "state-checks-failed-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004106",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "checks_failed"
+    }
+   }
+  },
+  {
+   "id": "state-revoked-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004107",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "revoked"
+    }
+   }
+  },
+  {
+   "id": "state-unknown-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004108",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0x00-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004100",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0x09-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004109",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0xff-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "020000000700000041ff",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-answered-with-an-added-field-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "02000000070000004103000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "admitted"
+    }
+   }
+  },
+  {
+   "id": "state-answered-with-nothing-0x0005",
+   "section": "3.3",
+   "cipher_suite": 5,
+   "answers": "code_state",
+   "bytes": "020000000700000041",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "leave-0x0005",
+   "section": "3.4",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000104",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "leave-with-an-added-field-0x0005",
+   "section": "3.4",
+   "cipher_suite": 5,
+   "bytes": "010000000700000041000000030000000104000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "leave-answered-0x0005",
+   "section": "3.4",
+   "cipher_suite": 5,
+   "answers": "leave",
+   "bytes": "020000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "leave-answered-with-a-byte-0x0005",
+   "section": "3.4",
+   "cipher_suite": 5,
+   "answers": "leave",
+   "bytes": "02000000070000004100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "request-without-an-operation-0x0005",
+   "section": "3.5",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0x00-0x0005",
+   "section": "3",
+   "cipher_suite": 5,
+   "bytes": "01000000070000004100000003000000010001000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0x05-0x0005",
+   "section": "3",
+   "cipher_suite": 5,
+   "bytes": "01000000070000004100000003000000010501000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0xff-0x0005",
+   "section": "3",
+   "cipher_suite": 5,
+   "bytes": "0100000007000000410000000300000001ff01000d000000406acd683bb3a308c29185564bcdca3f93c7e73117dafb645d79c633c42449b8c8b80de7d1e5644ccb3b67c3582cbca646179e879c858b38f9c8530b6fd7e06661",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "error-malformed-request-0x0005",
+   "section": "3.5",
+   "cipher_suite": 5,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410001",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 1,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-not-supported-0x0005",
+   "section": "3.5",
+   "cipher_suite": 5,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410002",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 2,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-not-allowed-0x0005",
+   "section": "3.5",
+   "cipher_suite": 5,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410003",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 3,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-busy-0x0005",
+   "section": "3.5",
+   "cipher_suite": 5,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410005",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 5,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-execution-failed-0x0005",
+   "section": "3.5",
+   "cipher_suite": 5,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410007",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 7,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "notification-0x0005",
+   "section": "3.5",
+   "cipher_suite": 5,
+   "bytes": "04000000070000004104",
+   "outcome": "discard"
+  },
+  {
+   "id": "convey-a-device-code-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001010101000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637"
+    }
+   }
+  },
+  {
+   "id": "convey-a-device-code-with-a-later-field-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001010101010d00000043cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "convey_code",
+     "form": "device_code",
+     "code": "01010d00000043cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637000102"
+    }
+   }
+  },
+  {
+   "id": "convey-nothing-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "01000000070000004100000003000000010101",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-cut-short-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001010101000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f86",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-with-a-byte-after-it-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001010101000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f863700",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-device-code-of-a-later-major-version-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001010102000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-a-code-of-the-kind-of-the-host-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001010101000b00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "convey-without-a-form-0x0006",
+   "section": "3.5",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000101",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0x00-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001010001000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0x03-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001010301000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-in-the-form-0xff-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000101ff01000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-answered-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "answers": "convey_code",
+   "bytes": "020000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "convey-answered-with-a-byte-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "answers": "convey_code",
+   "bytes": "02000000070000004100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "convey-digits-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000101023331343135393236",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "convey-no-digits-0x0006",
+   "section": "3.1",
+   "cipher_suite": 6,
+   "bytes": "01000000070000004100000003000000010102",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "issue-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "issue_code"
+    }
+   }
+  },
+  {
+   "id": "issue-with-an-added-field-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000102000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "issue_code"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-a-code-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000a59a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf600006045759f5c434197851272581b5ca655c88c7645fe0fa82175311fa7d8e33d5282c47a44e71d7da34de4cffbc64d0baa2463a74a914a56faf215287466052076f510001149a48bda86860c63ce216427f98e96be4276ef0f7ea73c9c354e8547c4e57118b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34cd",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "code": "01000b000000a59a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf600006045759f5c434197851272581b5ca655c88c7645fe0fa82175311fa7d8e33d5282c47a44e71d7da34de4cffbc64d0baa2463a74a914a56faf215287466052076f510001149a48bda86860c63ce216427f98e96be4276ef0f7ea73c9c354e8547c4e57118b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34cd"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-a-code-with-a-later-field-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101010b000000a89a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf600006045759f5c434197851272581b5ca655c88c7645fe0fa82175311fa7d8e33d5282c47a44e71d7da34de4cffbc64d0baa2463a74a914a56faf215287466052076f510001149a48bda86860c63ce216427f98e96be4276ef0f7ea73c9c354e8547c4e57118b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34cd000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "code": "01010b000000a89a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf600006045759f5c434197851272581b5ca655c88c7645fe0fa82175311fa7d8e33d5282c47a44e71d7da34de4cffbc64d0baa2463a74a914a56faf215287466052076f510001149a48bda86860c63ce216427f98e96be4276ef0f7ea73c9c354e8547c4e57118b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34cd000102"
+    }
+   }
+  },
+  {
+   "id": "issue-answered-with-nothing-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "answers": "issue_code",
+   "bytes": "020000000700000041",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-cut-short-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000a59a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf600006045759f5c434197851272581b5ca655c88c7645fe0fa82175311fa7d8e33d5282c47a44e71d7da34de4cffbc64d0baa2463a74a914a56faf215287466052076f510001149a48bda86860c63ce216427f98e96be4276ef0f7ea73c9c354e8547c4e57118b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-with-a-byte-after-it-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000b000000a59a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf600006045759f5c434197851272581b5ca655c88c7645fe0fa82175311fa7d8e33d5282c47a44e71d7da34de4cffbc64d0baa2463a74a914a56faf215287466052076f510001149a48bda86860c63ce216427f98e96be4276ef0f7ea73c9c354e8547c4e57118b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34cd00",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-of-a-later-major-version-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "answers": "issue_code",
+   "bytes": "02000000070000004102000b000000a59a7c26531b78962fe1746f550312c5d078c298b3935a8cc2a5a0582cba1bbf600006045759f5c434197851272581b5ca655c88c7645fe0fa82175311fa7d8e33d5282c47a44e71d7da34de4cffbc64d0baa2463a74a914a56faf215287466052076f510001149a48bda86860c63ce216427f98e96be4276ef0f7ea73c9c354e8547c4e57118b00554436a56065f97d324feceeacf4c971a9b689e4656907e19e1df05d34cd",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "issue-answered-with-a-code-of-a-new-device-0x0006",
+   "section": "3.2",
+   "cipher_suite": 6,
+   "answers": "issue_code",
+   "bytes": "02000000070000004101000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "state-of-a-code-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001030000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 65
+     }
+    }
+   }
+  },
+  {
+   "id": "state-of-the-last-exchange-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000103ffffffffffffffff",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 4294967295,
+      "exchange_number": 4294967295
+     }
+    }
+   }
+  },
+  {
+   "id": "state-with-an-added-field-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001030000000700000041000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "code_state",
+     "code": {
+      "boot_count": 7,
+      "exchange_number": 65
+     }
+    }
+   }
+  },
+  {
+   "id": "state-with-0-bytes-of-its-exchange-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000103",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "state-with-7-bytes-of-its-exchange-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "bytes": "01000000070000004100000003000000010300000007000000",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "state-open-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004101",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "open"
+    }
+   }
+  },
+  {
+   "id": "state-awaiting-decision-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "awaiting_decision"
+    }
+   }
+  },
+  {
+   "id": "state-admitted-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004103",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "admitted"
+    }
+   }
+  },
+  {
+   "id": "state-refused-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004104",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "refused"
+    }
+   }
+  },
+  {
+   "id": "state-expired-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004105",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "expired"
+    }
+   }
+  },
+  {
+   "id": "state-checks-failed-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004106",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "checks_failed"
+    }
+   }
+  },
+  {
+   "id": "state-revoked-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004107",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "revoked"
+    }
+   }
+  },
+  {
+   "id": "state-unknown-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004108",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0x00-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004100",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0x09-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004109",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-0xff-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "020000000700000041ff",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "unknown"
+    }
+   }
+  },
+  {
+   "id": "state-answered-with-an-added-field-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "02000000070000004103000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": {
+     "state": "admitted"
+    }
+   }
+  },
+  {
+   "id": "state-answered-with-nothing-0x0006",
+   "section": "3.3",
+   "cipher_suite": 6,
+   "answers": "code_state",
+   "bytes": "020000000700000041",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "leave-0x0006",
+   "section": "3.4",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000104",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "leave-with-an-added-field-0x0006",
+   "section": "3.4",
+   "cipher_suite": 6,
+   "bytes": "010000000700000041000000030000000104000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "operation": "leave"
+    }
+   }
+  },
+  {
+   "id": "leave-answered-0x0006",
+   "section": "3.4",
+   "cipher_suite": 6,
+   "answers": "leave",
+   "bytes": "020000000700000041",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "leave-answered-with-a-byte-0x0006",
+   "section": "3.4",
+   "cipher_suite": 6,
+   "answers": "leave",
+   "bytes": "02000000070000004100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "request-without-an-operation-0x0006",
+   "section": "3.5",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0x00-0x0006",
+   "section": "3",
+   "cipher_suite": 6,
+   "bytes": "01000000070000004100000003000000010001000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0x05-0x0006",
+   "section": "3",
+   "cipher_suite": 6,
+   "bytes": "01000000070000004100000003000000010501000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "request-of-the-operation-0xff-0x0006",
+   "section": "3",
+   "cipher_suite": 6,
+   "bytes": "0100000007000000410000000300000001ff01000d00000040cdc48641659550f98fef54b677a95bb9e43ba6d7ecd766d6cc8ff6bffe28dd01057ad910da57d5c1cdc1b3df227805cc7ae5420a060db619a80a7808c62f8637",
+   "outcome": "not_supported"
+  },
+  {
+   "id": "error-malformed-request-0x0006",
+   "section": "3.5",
+   "cipher_suite": 6,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410001",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 1,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-not-supported-0x0006",
+   "section": "3.5",
+   "cipher_suite": 6,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410002",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 2,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-not-allowed-0x0006",
+   "section": "3.5",
+   "cipher_suite": 6,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410003",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 3,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-busy-0x0006",
+   "section": "3.5",
+   "cipher_suite": 6,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410005",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 5,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-execution-failed-0x0006",
+   "section": "3.5",
+   "cipher_suite": 6,
+   "answers": "convey_code",
+   "bytes": "0300000007000000410007",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 65
+    },
+    "code": 7,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "notification-0x0006",
+   "section": "3.5",
+   "cipher_suite": 6,
+   "bytes": "04000000070000004104",
+   "outcome": "discard"
+  }
+ ]
+}

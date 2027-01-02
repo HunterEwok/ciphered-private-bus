@@ -101,7 +101,7 @@ fn the_request_has_the_boot_counts_of_both_sessions() {
     let exchange = ask(&mut bench).unwrap();
     assert_eq!(exchange, ExchangeId { boot_count: BOOT, exchange_number: 0 });
     let header = message::RequestHeader { exchange, responder_boot_count: PEER_BOOT, max_response_length: 2 };
-    let first = written(|buffer| message::write_request(buffer, &header, b"open"));
+    let first = written(|buffer| message::write_request(buffer, &header, [b"open", &[]]));
     assert_eq!(bench.sent(), core::slice::from_ref(&first));
     // Every copy has the same bytes, also after both began new sessions.
     bench.peer(FIRST).boot_count += 1;
@@ -276,7 +276,7 @@ fn a_stored_request_is_as_long_as_the_memory_allows() {
     let of_session = |exchange_number| {
         let exchange = ExchangeId { boot_count: BOOT - 1, exchange_number };
         let header = message::RequestHeader { exchange, responder_boot_count: PEER_BOOT, max_response_length: 1 };
-        let mut message = written(|buffer| message::write_request(buffer, &header, b""));
+        let mut message = written(|buffer| message::write_request(buffer, &header, [b"", &[]]));
         message.resize(whole, 0);
         message
     };
@@ -409,7 +409,7 @@ fn only_the_end_of_an_answer_is_a_cause() {
     let notification: Write = |buffer, exchange| message::write_notification(buffer, exchange, &[READ; 1015]);
     let request: Write = |buffer, exchange| {
         let header = message::RequestHeader { exchange, responder_boot_count: BOOT, max_response_length: 1 };
-        message::write_request(buffer, &header, &[READ; 1007])
+        message::write_request(buffer, &header, [&[READ; 1007], &[]])
     };
     for (protocol, write) in [(LOCK, notification), (LOCK, request), (MIXED, request)] {
         let mut bench = bench();

@@ -17,9 +17,12 @@ use cpb_application_protocols::{ECHO, LogCause};
 use cpb_ffi::core_api::{CoreHandle, EventFields, KeyReferenceFields, LentBytes, MEMORY_ALIGNMENT, cpb_core_wipe};
 
 use crate::ProtocolsStatus;
+use crate::application_data_api::*;
 use crate::device_tests::*;
 use crate::exchange_api::*;
+use crate::membership_api::*;
 use crate::memory::ProtocolsHandle;
+use crate::object_api::*;
 use crate::setup_api::*;
 use crate::standard_api::*;
 use crate::status::log_cause;
@@ -27,6 +30,7 @@ use crate::structures::*;
 use crate::tests::enumerated;
 
 const NAME: ExchangeIdFields = ExchangeIdFields { boot_count: 1, exchange_number: 1 };
+const OBJECT: ObjectHashFields = ObjectHashFields { length: 32, bytes: [7; 64] };
 const DEVICE: KeyReferenceFields = KeyReferenceFields { length: 32, bytes: [7; 64] };
 
 /// A pointer that is not aligned to any type with an alignment.
@@ -83,6 +87,20 @@ fn calls() -> Vec<(&'static str, Call)> {
         cpb_protocols_get_notification_transfer(protocols, core, given(NAME), out(transfer_name()));
         cpb_protocols_request_receipt(protocols, core, core, 0, given(DEVICE), given(transfer_name()), out(NAME));
         cpb_protocols_discard_transfer(protocols, core, core, 0, given(DEVICE), 1);
+        cpb_protocols_define_object_transfer(protocols, core, core, true, 1);
+        cpb_protocols_send_object_offer(protocols, core, core, 0, given(DEVICE), given(empty()), out(NAME));
+        cpb_protocols_read_object_request(protocols, core, 0, out(empty::<ObjectRequestFields>()));
+        cpb_protocols_answer_object_offer(protocols, core, core, 0, 0, 1);
+        cpb_protocols_send_object_range(protocols, core, core, 0, 0, 0, null(), 0, out(0), out(false));
+        cpb_protocols_take_object_result(protocols, core, core, 0, 0, out(OBJECT), out(0));
+        cpb_protocols_send_object_result(protocols, core, core, 0, given(DEVICE), given(OBJECT), 1, out(NAME));
+        cpb_protocols_get_application_data_state(protocols, core, core, 0, null(), 0, out(0), out(empty()));
+        cpb_protocols_define_membership_request(protocols, core, core, 1);
+        cpb_protocols_send_device_code(protocols, core, core, 0, given(DEVICE), given(0), 1, out(NAME));
+        cpb_protocols_send_short_code(protocols, core, core, 0, given(DEVICE), given(0), 1, out(NAME));
+        cpb_protocols_request_code(protocols, core, core, 0, given(DEVICE), out(NAME));
+        cpb_protocols_request_code_state(protocols, core, core, 0, given(DEVICE), given(NAME), out(NAME));
+        cpb_protocols_send_leave(protocols, core, core, 0, given(DEVICE), out(NAME));
     }
 }
 
@@ -144,7 +162,12 @@ fn a_handle_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function
     // The functions of the header that take no protocols, or make them.
     let others =
         ["memory_size", "init", "api_version", "status_text", "status_may_pass", "error_name", "entry", "log_record"];
-    assert_eq!(calls().len() + others.len(), 41, "every function of the header");
+    // Those with an object of their own, or with none, for Object Transfer and application data.
+    let of_objects =
+        ["hasher"; 4].len() + ["reading"; 8].len() + ["range_length", "offer_answer"].len() + ["data"; 4].len();
+    // The host of Membership Request, and the state of a code.
+    let of_membership = ["membership_host"; 12].len() + ["code_state"].len();
+    assert_eq!(calls().len() + others.len() + of_objects + of_membership, 86, "every function of the header");
     for (name, call) in calls() {
         for (handle, expected) in cases {
             assert_eq!(ProtocolsStatus::from_value(call(handle, core)), Some(expected), "{name}");
@@ -189,6 +212,7 @@ fn a_core_that_is_null_or_wiped_is_refused_by_every_function_that_uses_it() {
         "set_description_texts",
         "set_device_kind",
         "get_notification_transfer",
+        "read_object_request",
     ];
     for (name, call) in calls() {
         if without_core.contains(&name.trim_start_matches("cpb_protocols_")) {

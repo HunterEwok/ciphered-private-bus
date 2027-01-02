@@ -8,7 +8,8 @@
  *
  * Its one argument is the file of the records of a group of four devices
  * (crates/cpb-ffi/testdata/group-of-four.bin). The program gives them back to the cores of the
- * host and of two members, and lets one member ask the other through each application protocol.
+ * host and of two members, and lets one member ask the other, and the host, through each
+ * application protocol.
  */
 
 #include <limits.h>
@@ -35,6 +36,7 @@
 #define REQUEST_TEXT "open"
 #define RESPONSE_TEXT "opened"
 #define FILE_TEXT "file"
+#define OBJECT_NAME "lamp.txt"
 #define MODEL_TEXT "Lamp 3"
 /* The appearance of a desk light. */
 #define LAMP_APPEARANCE 0x0585u
@@ -47,6 +49,7 @@
  * members whose keys the library holds.
  */
 #define DEVICES 3u
+#define HOST 0u
 #define ASKER 1u
 #define ANSWERER 2u
 
@@ -71,6 +74,10 @@
 #define QUEUED_OUTPUTS 32u
 #define MESSAGES 3u
 #define PROTOCOLS 8u
+#define ADMISSION_REQUESTS 1u
+#define BOOTSTRAPPING_CODES 1u
+/* How long a code of a new device stays open. */
+#define CODE_SECONDS 600u
 
 #define START_TIME 1000u
 #define ENTROPY_LENGTH 48u
@@ -103,6 +110,8 @@ typedef struct device {
     void *protocols_memory;
     cpb_core *core;
     cpb_protocols *protocols;
+    /* The host of Membership Request, which then takes the events of the core; NULL if there is none. */
+    cpb_membership_host *host;
     cpb_key_reference reference;
     cpb_transport_address address;
 } device;
@@ -173,6 +182,8 @@ static int make_core(device *made, uint8_t line)
     config.limits.max_queued_packets = QUEUED_PACKETS;
     config.limits.receive_window = RECEIVE_WINDOW;
     config.limits.max_hosted_members = GROUP_SIZE;
+    config.limits.max_admission_requests = ADMISSION_REQUESTS;
+    config.limits.max_bootstrapping_codes = BOOTSTRAPPING_CODES;
     config.limits.kept_owner_key_updates = KEPT_OWNER_KEY_UPDATES;
     config.limits.max_message_part = MESSAGE_PART;
     config.limits.max_queued_outputs = QUEUED_OUTPUTS;
@@ -264,6 +275,10 @@ static int make_protocols(device *made)
     done(cpb_protocols_define_echo(made->protocols, made->core, true), "cpb_protocols_define_echo");
     done(cpb_protocols_define_transfer_receipt(made->protocols, made->core, true),
          "cpb_protocols_define_transfer_receipt");
+    done(cpb_protocols_define_object_transfer(made->protocols, made->core, true, LONGEST_MESSAGE),
+         "cpb_protocols_define_object_transfer");
+    done(cpb_protocols_define_membership_request(made->protocols, made->core, LONGEST_MESSAGE),
+         "cpb_protocols_define_membership_request");
     done(cpb_protocols_define_device_description(made->protocols, made->core, true, LONGEST_MESSAGE,
                                                  CPB_NOTIFICATIONS_TAKEN_NONE, 0u),
          "cpb_protocols_define_device_description");
@@ -311,8 +326,14 @@ static void hand_over_events(device *owner)
         if (cpb_core_poll_event(owner->core, &event) != CPB_STATUS_OK) {
             return;
         }
-        done(cpb_protocols_handle_event(owner->protocols, owner->core, START_TIME, &event, &taken),
-             "cpb_protocols_handle_event");
+        if (owner->host != NULL) {
+            done(cpb_membership_host_handle_event(owner->host, owner->protocols, owner->core, START_TIME, &event,
+                                                  &taken),
+                 "cpb_membership_host_handle_event");
+        } else {
+            done(cpb_protocols_handle_event(owner->protocols, owner->core, START_TIME, &event, &taken),
+                 "cpb_protocols_handle_event");
+        }
     }
 }
 
@@ -517,6 +538,206 @@ static void check_receipt(device devices[DEVICES])
            "the transfer has arrived whole");
 }
 
+/* The hash of the object of the check, in the memory of a hasher. */
+static cpb_object_hash hash_of_object(void)
+{
+    cpb_object_hash object;
+    cpb_object_hasher *hasher = NULL;
+    void *memory = aligned_memory(cpb_object_hasher_size());
+    memset(&object, 0, sizeof object);
+    if (memory == NULL) {
+        expect(0, "there is memory for the hasher");
+        return object;
+    }
+    done(cpb_object_hasher_init(&hasher, memory, cpb_object_hasher_size(),
+                                CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256), "cpb_object_hasher_init");
+    done(cpb_object_hasher_update(hasher, (const uint8_t *)FILE_TEXT, strlen(FILE_TEXT)), "cpb_object_hasher_update");
+    done(cpb_object_hasher_finish(hasher, &object), "cpb_object_hasher_finish");
+    free_aligned_memory(memory);
+    return object;
+}
+
+/* The asker reads the offered object from the answerer. */
+static void read_object(device devices[DEVICES], const cpb_object_request *offered)
+{
+    device *asker = &devices[ASKER];
+    device *answerer = &devices[ANSWERER];
+    cpb_object_reading *reading = NULL;
+    cpb_object_request range;
+    cpb_object_reading_step step;
+    cpb_protocols_event event;
+    cpb_exchange_id exchange = {0u, 0u};
+    size_t sent = 0u;
+    bool taken = false;
+    void *memory = aligned_memory(cpb_object_reading_size());
+    memset(&range, 0, sizeof range);
+    memset(&step, 0, sizeof step);
+    range.struct_size = (uint32_t)sizeof range;
+    step.struct_size = (uint32_t)sizeof step;
+    if (memory == NULL) {
+        expect(0, "there is memory for the reading");
+        return;
+    }
+    done(cpb_object_reading_init(&reading, memory, cpb_object_reading_size(), asker->protocols, asker->core,
+                                 &offered->object, FILE_CAPACITY, &offered->object_length),
+         "cpb_object_reading_init");
+    done(cpb_object_reading_ask(reading, asker->protocols, asker->core, START_TIME, &answerer->reference,
+                                cpb_object_range_length(LONGEST_MESSAGE), &exchange),
+         "cpb_object_reading_ask");
+    run(devices);
+    event = next_event(answerer, CPB_PROTOCOLS_EVENT_REQUEST);
+    done(cpb_protocols_read_object_request(answerer->protocols, event.detail.request.request, &range),
+         "cpb_protocols_read_object_request");
+    expect(range.operation == CPB_OBJECT_OPERATION_READ && range.offset == 0u, "the read names its offset");
+    done(cpb_protocols_send_object_range(answerer->protocols, answerer->core, START_TIME, event.detail.request.request,
+                                         strlen(FILE_TEXT), (const uint8_t *)FILE_TEXT, strlen(FILE_TEXT), &sent,
+                                         &taken),
+         "cpb_protocols_send_object_range");
+    expect(taken && sent == strlen(FILE_TEXT), "the range holds the whole object");
+    run(devices);
+    event = next_event(asker, CPB_PROTOCOLS_EVENT_EXCHANGE_ENDED);
+    done(cpb_object_reading_take(reading, &event, &step), "cpb_object_reading_take");
+    expect(step.kind == CPB_OBJECT_READING_WHOLE && holds_text(step.data, FILE_TEXT), "the object comes whole");
+    done(cpb_object_reading_wipe(reading), "cpb_object_reading_wipe");
+    free_aligned_memory(memory);
+}
+
+/* The answerer offers an object, the asker reads and stores it. */
+static void check_object(device devices[DEVICES])
+{
+    device *asker = &devices[ASKER];
+    device *answerer = &devices[ANSWERER];
+    cpb_object_offer offer;
+    cpb_object_request offered;
+    cpb_protocols_event event;
+    cpb_protocols_exchange_ended end;
+    cpb_exchange_id exchange = {0u, 0u};
+    cpb_object_offer_answer answer = CPB_OBJECT_OFFER_DECLINED;
+    memset(&offer, 0, sizeof offer);
+    memset(&offered, 0, sizeof offered);
+    offer.struct_size = (uint32_t)sizeof offer;
+    offered.struct_size = (uint32_t)sizeof offered;
+    offer.object = hash_of_object();
+    offer.object_length = strlen(FILE_TEXT);
+    offer.name = OBJECT_NAME;
+    done(cpb_protocols_send_object_offer(answerer->protocols, answerer->core, START_TIME, &asker->reference, &offer,
+                                         &exchange),
+         "cpb_protocols_send_object_offer");
+    run(devices);
+    event = next_event(asker, CPB_PROTOCOLS_EVENT_REQUEST);
+    done(cpb_protocols_read_object_request(asker->protocols, event.detail.request.request, &offered),
+         "cpb_protocols_read_object_request");
+    expect(offered.operation == CPB_OBJECT_OPERATION_OFFER && holds_text(offered.name, OBJECT_NAME),
+           "the offer comes with its name");
+    done(cpb_protocols_answer_object_offer(asker->protocols, asker->core, START_TIME, event.detail.request.request,
+                                           CPB_OBJECT_OFFER_NOTED),
+         "cpb_protocols_answer_object_offer");
+    run(devices);
+    end = ended(answerer, &exchange, CPB_EXCHANGE_OUTCOME_RESPONSE);
+    done(cpb_read_object_offer_answer(end.response.bytes, end.response.length, &answer),
+         "cpb_read_object_offer_answer");
+    expect(answer == CPB_OBJECT_OFFER_NOTED, "the offer is noted");
+    read_object(devices, &offered);
+}
+
+/* The host answers the request it has, once the record of it is stored. */
+static void answer_as_host(device devices[DEVICES])
+{
+    device *owner = &devices[HOST];
+    uint8_t record[CPB_MAX_MEMBERSHIP_RECORD_LENGTH];
+    cpb_key_reference member;
+    size_t length = 0u;
+    cpb_protocols_event event;
+    run(devices);
+    event = next_event(owner, CPB_PROTOCOLS_EVENT_REQUEST);
+    expect(event.protocol == CPB_APPLICATION_PROTOCOL_MEMBERSHIP_REQUEST, "the host gets a request of Membership Request");
+    done(cpb_membership_host_take_request(owner->host, owner->protocols, owner->core, START_TIME,
+                                          event.detail.request.request),
+         "cpb_membership_host_take_request");
+    while (cpb_membership_host_poll_record(owner->host, &member, record, sizeof record, &length) ==
+           CPB_PROTOCOLS_STATUS_OK) {
+        expect(length > 0u && same_device(&member, &devices[ASKER].reference), "the record is that of the member");
+        done(cpb_membership_host_record_stored(owner->host, owner->protocols, owner->core, START_TIME, &member, true),
+             "cpb_membership_host_record_stored");
+    }
+    run(devices);
+}
+
+/* A member obtains a code for a new device, asks what became of it, and then leaves the group. */
+static void check_membership_request(device devices[DEVICES])
+{
+    const cpb_membership_host_config config = {
+        .struct_size = (uint32_t)sizeof(cpb_membership_host_config),
+        .max_members = GROUP_SIZE,
+        .max_admission_requests = ADMISSION_REQUESTS,
+        .code_seconds = CODE_SECONDS,
+        .suspend_leaving_members = true,
+    };
+    device *owner = &devices[HOST];
+    device *asker = &devices[ASKER];
+    const cpb_key_reference *host = &owner->reference;
+    cpb_exchange_id code = {0u, 0u};
+    cpb_exchange_id exchange = {0u, 0u};
+    cpb_protocols_exchange_ended end;
+    cpb_code_state state = CPB_CODE_STATE_UNKNOWN;
+    cpb_membership_notice notice;
+    size_t size = cpb_membership_host_size(GROUP_SIZE);
+    void *memory = aligned_memory(size);
+    memset(&notice, 0, sizeof notice);
+    notice.struct_size = (uint32_t)sizeof notice;
+    if (memory == NULL) {
+        expect(0, "there is memory for the host");
+        return;
+    }
+    done(cpb_membership_host_init(&owner->host, memory, size, &config), "cpb_membership_host_init");
+    done(cpb_membership_host_allow(owner->host, &asker->reference, false, true), "cpb_membership_host_allow");
+
+    done(cpb_protocols_request_code(asker->protocols, asker->core, START_TIME, host, &code),
+         "cpb_protocols_request_code");
+    answer_as_host(devices);
+    expect(ended(asker, &code, CPB_EXCHANGE_OUTCOME_RESPONSE).response.length > 0u, "the host gives a code");
+    done(cpb_protocols_request_code_state(asker->protocols, asker->core, START_TIME, host, &code, &exchange),
+         "cpb_protocols_request_code_state");
+    answer_as_host(devices);
+    end = ended(asker, &exchange, CPB_EXCHANGE_OUTCOME_RESPONSE);
+    done(cpb_read_code_state(end.response.bytes, end.response.length, &state), "cpb_read_code_state");
+    expect(state == CPB_CODE_STATE_OPEN, "the code is open");
+
+    done(cpb_protocols_send_leave(asker->protocols, asker->core, START_TIME, host, &exchange),
+         "cpb_protocols_send_leave");
+    answer_as_host(devices);
+    (void)ended(asker, &exchange, CPB_EXCHANGE_OUTCOME_RESPONSE);
+    done(cpb_membership_host_poll_notice(owner->host, &notice), "cpb_membership_host_poll_notice");
+    expect(notice.kind == CPB_MEMBERSHIP_NOTICE_LEAVING && same_device(&notice.member, &asker->reference),
+           "the host says which member is leaving");
+    done(cpb_membership_host_keep_member(owner->host, owner->protocols, owner->core, START_TIME, &asker->reference),
+         "cpb_membership_host_keep_member");
+    run(devices);
+    done(cpb_membership_host_wipe(owner->host), "cpb_membership_host_wipe");
+    owner->host = NULL;
+    free_aligned_memory(memory);
+}
+
+/* An entry of application data is written and found again. */
+static void check_application_data(void)
+{
+    static const uint8_t salt[CPB_APPLICATION_DATA_SALT_LENGTH] = {1u};
+    static uint8_t bytes[FILE_CAPACITY];
+    const cpb_bytes value = {(const uint8_t *)FILE_TEXT, strlen(FILE_TEXT)};
+    size_t length = 0u;
+    cpb_application_data data;
+    cpb_application_data_entry entry;
+    memset(&data, 0, sizeof data);
+    memset(&entry, 0, sizeof entry);
+    data.struct_size = (uint32_t)sizeof data;
+    entry.struct_size = (uint32_t)sizeof entry;
+    done(cpb_change_application_data(NULL, 0u, FILES_NAME, &value, salt, bytes, sizeof bytes, &length),
+         "cpb_change_application_data");
+    done(cpb_read_application_data(bytes, length, &data), "cpb_read_application_data");
+    done(cpb_find_application_data_entry(&data, FILES_NAME, &entry), "cpb_find_application_data_entry");
+    expect(data.entry_count == 1u && holds_text(entry.value, FILE_TEXT), "the entry has its value");
+}
+
 static void check_group(const uint8_t *file, size_t length)
 {
     device devices[DEVICES];
@@ -531,6 +752,9 @@ static void check_group(const uint8_t *file, size_t length)
         check_echo(devices);
         check_description(devices);
         check_receipt(devices);
+        check_object(devices);
+        check_application_data();
+        check_membership_request(devices);
     }
     for (unsigned line = 0u; line < DEVICES; line++) {
         if (devices[line].protocols != NULL) {

@@ -8,6 +8,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- The application protocols Object Transfer (0x0004) and Membership Request (0x0005) in the crate
+  `ciphered-private-bus-protocols` and in its C interface, `cpb_application_protocols.h`. A device offers an object,
+  another reads it in ranges and checks it against its hash; the application data of a group are read and written
+  with `cpb_read_application_data` and `cpb_change_application_data`. A group member
+  conveys the code of a new device to the host, obtains a code from it, asks what became of a code, and says that
+  it leaves; the host side is the object `cpb_membership_host`.
+- The example `two_devices` of the crate `ciphered-private-bus-protocols`: a whole application in one file, in which
+  a phone joins the group of a camera, sends it a command, and gets a picture as an object.
 - `cpb_core_get_permissions` and the field `max_session_lifetime` of `cpb_group_state`: the group owner can read the
   permissions of each line and the longest session lifetime of a group state, of a group copy and of a draft, and so
   sees all that an approval signs before it is made.

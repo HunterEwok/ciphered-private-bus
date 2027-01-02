@@ -6,6 +6,8 @@
 //! (`application-protocols.md` 7.3) and what the device description says (5.1).
 
 use crate::limits::Limits;
+use crate::membership_request::MEMBERSHIP_REQUEST;
+use crate::object_transfer::OBJECT_TRANSFER;
 
 /// The application protocol number of Echo.
 pub const ECHO: u16 = 0x0001;
@@ -196,9 +198,10 @@ impl ProtocolDefinition<'_> {
 
     /// The longest message that needs a place for incoming messages; 0 if none does. Requests of the
     /// standard protocols are answered at once, and an answer of one packet lies in the place of its
-    /// request.
+    /// request. Only the host needs a place for a membership request, and a device can become the host later.
     fn longest_put_together(&self, form: &RequestResponse<'_>) -> u32 {
-        let request = if is_standard(self.number) { 0 } else { form.longest_request };
+        let request =
+            if is_standard(self.number) || self.number == MEMBERSHIP_REQUEST { 0 } else { form.longest_request };
         let response = if form.longest_response > ONE_PACKET { form.longest_response } else { 0 };
         request.max(response).max(form.notifications.longest())
     }
@@ -211,7 +214,7 @@ impl ProtocolDefinition<'_> {
             self.private_name.is_empty()
         };
         let form_is_valid = match (self.number, self.form) {
-            (RESERVED_NUMBER, _) | (ECHO..=TRANSFER_RECEIPT, Form::Other { .. }) => false,
+            (RESERVED_NUMBER, _) | (ECHO..=MEMBERSHIP_REQUEST, Form::Other { .. }) => false,
             // The standard protocols have idempotent requests of one packet; two of them have only
             // such responses too, and no notifications.
             (ECHO | TRANSFER_RECEIPT, Form::RequestResponse(form))
@@ -222,6 +225,22 @@ impl ProtocolDefinition<'_> {
             (ECHO..=TRANSFER_RECEIPT, Form::RequestResponse(form))
                 if form.longest_request > ONE_PACKET
                     || !matches!(form.modes, RequestModes::All(RequestMode::Idempotent)) =>
+            {
+                false
+            }
+            // Its requests are idempotent and have one packet, and it has no notifications.
+            (OBJECT_TRANSFER, Form::RequestResponse(form))
+                if form.longest_request > ONE_PACKET
+                    || form.notifications != Notifications::NotTaken
+                    || !matches!(form.modes, RequestModes::All(RequestMode::Idempotent)) =>
+            {
+                false
+            }
+            // Its body tells the mode, its requests have one packet, and it has no notifications.
+            (MEMBERSHIP_REQUEST, Form::RequestResponse(form))
+                if form.longest_request != ONE_PACKET
+                    || form.notifications != Notifications::NotTaken
+                    || !matches!(form.modes, RequestModes::ByBody(_)) =>
             {
                 false
             }
@@ -242,9 +261,16 @@ impl ProtocolDefinition<'_> {
     }
 }
 
-/// Whether `protocol` is one of this crate, whose messages the application does not see.
+/// Whether `protocol` is one of this crate that it answers itself, and whose messages the application
+/// does not see.
 pub(crate) const fn is_standard(protocol: u16) -> bool {
     matches!(protocol, ECHO..=TRANSFER_RECEIPT)
+}
+
+/// Whether `protocol` is one of this crate, which has functions of its own for each message: no other
+/// message of it is sent.
+pub(crate) const fn has_own_functions(protocol: u16) -> bool {
+    is_standard(protocol) || matches!(protocol, OBJECT_TRANSFER | MEMBERSHIP_REQUEST)
 }
 
 /// Whether every byte of `name` is one that a `private_name` may have (`application-protocols.md`
@@ -255,7 +281,7 @@ pub(crate) fn has_name_characters(name: &[u8]) -> bool {
 
 /// Whether `name` can be the name of a private protocol of this device: it begins with a reversed
 /// domain name, so it has at least two parts, and none is empty.
-fn is_name_of_own_protocol(name: &str) -> bool {
+pub(crate) fn is_name_of_own_protocol(name: &str) -> bool {
     name.len() <= MAX_PRIVATE_NAME_LENGTH
         && has_name_characters(name.as_bytes())
         && name.split(NAME_SEPARATOR).count() >= MIN_NAME_PARTS

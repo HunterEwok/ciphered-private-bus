@@ -12,10 +12,14 @@ use cpb_simulator::world::{Entry, Happening};
 use cpb_simulator::{Participant, World};
 use cpb_sys::cpb_event_kind;
 
+use crate::membership::{MEMBERSHIP_REQUEST, MembershipBody};
+use crate::membership_scenes::short_code_digits;
 use crate::messages::{
     DEVICE_DESCRIPTION, Description, ECHO, EXCHANGE_HEADER_LENGTH, ExchangeId, MAX_DIAGNOSTIC_LENGTH,
     MAX_PAYLOAD_LENGTH, Message, Reader, TRANSFER_NAME_LENGTH, TRANSFER_RECEIPT,
 };
+use crate::object_calls::hash_length;
+use crate::objects::{Asked as AskedObject, OBJECT_NOT_AVAILABLE, OBJECT_TRANSFER, packets_of_range};
 
 /// A transfer as its receiver took it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -138,11 +142,57 @@ fn body_error(protocol: u16, message: &Message) -> Option<String> {
             one_response_packet(request.max_response_length)
         }
         (TRANSFER_RECEIPT, Message::Response { body, .. }) if matches!(body.as_slice(), [1..=3]) => None,
+        (OBJECT_TRANSFER, message) => object_error(message),
+        (MEMBERSHIP_REQUEST, message) => membership_error(message),
         (TRANSFER_RECEIPT, Message::Request(_) | Message::Response { .. }) => {
             Some("a body of another length or value than Section 6.1 defines".to_owned())
         }
         _ => None,
     }
+}
+
+/// The rules of the bodies of Membership Request that a device sends (membership-request.md 3, 3.5).
+fn membership_error(message: &Message) -> Option<String> {
+    let request = match message {
+        Message::Request(request) => request,
+        Message::Notification { .. } => {
+            return Some("a notification of Membership Request (membership-request.md 3.5)".to_owned());
+        }
+        Message::Error { .. } | Message::Response { .. } => return None,
+    };
+    let asked = match short_code_digits().map(|digits| MembershipBody::read(&request.body, digits)) {
+        Ok(Ok(asked)) => asked,
+        other => return Some(format!("a body that is no membership request: {other:?}")),
+    };
+    (asked.write() != request.body)
+        .then(|| "bytes after the fields the document defines (membership-request.md 3)".to_owned())
+}
+
+/// The rules of the bodies of Object Transfer that a device sends (object-transfer.md 3, 4, 5.1, 7.2).
+fn object_error(message: &Message) -> Option<String> {
+    let request = match message {
+        Message::Request(request) => request,
+        Message::Error { code: OBJECT_NOT_AVAILABLE, diagnostic, .. } if !diagnostic.is_empty() => {
+            return Some("object_not_available with a diagnostic (object-transfer.md 4)".to_owned());
+        }
+        Message::Notification { .. } => {
+            return Some("a notification of Object Transfer (object-transfer.md 3.4)".to_owned());
+        }
+        Message::Error { .. } | Message::Response { .. } => return None,
+    };
+    let asked = match hash_length().map(|length| AskedObject::read(&request.body, length)) {
+        Ok(Ok(asked)) => asked,
+        other => return Some(format!("a body that is no request of Object Transfer: {other:?}")),
+    };
+    if asked.write() != request.body {
+        return Some("bytes after the fields the document defines (object-transfer.md 3)".to_owned());
+    }
+    let packets = match asked {
+        AskedObject::Read { length, .. } => packets_of_range(length),
+        AskedObject::Offer { .. } | AskedObject::Ended { .. } => 1,
+    };
+    (request.max_response_length != packets)
+        .then(|| format!("max_response_length {} and not {packets}", request.max_response_length))
 }
 
 /// What one transfer of the library breaks by itself.

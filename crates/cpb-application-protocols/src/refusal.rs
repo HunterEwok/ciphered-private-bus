@@ -52,6 +52,10 @@ pub enum Refusal {
     ResponseNotPermitted,
     /// The logical device has no room now for one more transfer.
     LogicalDeviceBusy,
+    /// This build of the library does not have the cipher suite of the group.
+    SuiteNotBuilt,
+    /// The other device is not the host of the group state that this device holds.
+    NotHost,
     /// The logical device refused with this status.
     LogicalDevice(Status),
 }
@@ -114,6 +118,8 @@ impl core::fmt::Display for Refusal {
             Self::NotPermitted => "there is no permission to send to the other device",
             Self::ResponseNotPermitted => "there is no permission for the other device to answer",
             Self::LogicalDeviceBusy => "the logical device has no room for a transfer",
+            Self::SuiteNotBuilt => "the library was built without the cipher suite of the group",
+            Self::NotHost => "the other device is not the host of the group",
             Self::LogicalDevice(status) => return write!(formatter, "the logical device refused: {}", status.name()),
         };
         formatter.write_str(text)

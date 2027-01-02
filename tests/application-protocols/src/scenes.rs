@@ -8,7 +8,8 @@ use std::fmt::Write as _;
 
 use cpb_application_protocols_sys::{cpb_exchange_outcome, cpb_protocols_status};
 use cpb_conformance::Failure;
-use cpb_simulator::Envelope;
+use cpb_conformance::fuzz::mutate;
+use cpb_simulator::{Envelope, Random};
 
 use crate::messages::{EXCHANGE_HEADER_LENGTH, ExchangeId, MAX_PAYLOAD_LENGTH, Message, Request, hex, packets};
 use crate::protocols::{AT_MOST_ONCE, Detail, Ended, IDEMPOTENT, ProtocolsEvent, Setup};
@@ -108,6 +109,25 @@ impl Stand {
     /// A step did not give what the texts say.
     pub fn both(test: &str, seed: u64) -> Result<Self, Failure> {
         Self::new(test, seed, vec![Some(everything()), Some(everything())])
+    }
+
+    /// Brings a member to the session with `boot_count`.
+    ///
+    /// # Errors
+    ///
+    /// It is in a later one, or a step did not give what the texts say.
+    pub fn reach_boot_count(&mut self, party: usize, boot_count: u32) -> Result<(), Failure> {
+        while self.state(party)?.boot_count < boot_count {
+            self.new_session(party)?;
+        }
+        let reached = self.state(party)?.boot_count;
+        self.check(
+            &[],
+            "A",
+            "the device is in the session of the examples",
+            &reached.to_string(),
+            reached == boot_count,
+        )
     }
 
     /// The asker of another maker sends a request; gives the messages it takes until the network is quiet.
@@ -273,4 +293,20 @@ pub fn code_of(answers: &[Message]) -> Option<u16> {
 #[must_use]
 pub fn silent_or(answers: &[Message], codes: &[u16]) -> bool {
     answers.is_empty() || code_of(answers).is_some_and(|code| codes.contains(&code))
+}
+
+/// One of `items` for a fuzzer.
+#[must_use]
+pub fn one_of<'a, Item>(random: &mut Random, items: &'a [Item]) -> Option<&'a Item> {
+    let position = random.below(u64::try_from(items.len()).unwrap_or(1));
+    items.get(usize::try_from(position).unwrap_or_default())
+}
+
+/// A changed copy of one of `seeds` for a fuzzer, short enough for one data packet.
+#[must_use]
+pub fn changed(random: &mut Random, seeds: &[Vec<u8>]) -> Vec<u8> {
+    let seed = one_of(random, seeds).cloned().unwrap_or_default();
+    let mut bytes = if random.chance(1, 8) { seed } else { mutate(random, &seed, seeds).0 };
+    bytes.truncate(MAX_PAYLOAD_LENGTH);
+    bytes
 }

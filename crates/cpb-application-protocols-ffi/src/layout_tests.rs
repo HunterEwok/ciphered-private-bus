@@ -250,10 +250,63 @@ fn event_structures() -> Vec<Rust> {
     ]
 }
 
+/// The structures of Object Transfer and application data.
+fn object_structures() -> Vec<Rust> {
+    vec![
+        rust!("cpb_object_hash", ObjectHashFields { length, bytes }),
+        rust!("cpb_object_offer", ObjectOfferFields { struct_size, object, object_length, name, media_type }),
+        rust!(
+            "cpb_object_request",
+            ObjectRequestFields {
+                struct_size,
+                operation,
+                object,
+                object_length,
+                name,
+                media_type,
+                offset,
+                longest_data,
+                result
+            }
+        ),
+        rust!(
+            "cpb_object_reading_state",
+            ReadingStateFields { struct_size, object, object_length_known, object_length, offset }
+        ),
+        rust!(
+            "cpb_object_reading_step",
+            ReadingStepFields { struct_size, kind, offset, data, object_length, error_code }
+        ),
+        rust!("cpb_application_data", ApplicationDataFields { struct_size, salt, entries, entry_count }),
+        rust!("cpb_application_data_entry", ApplicationDataEntryFields { struct_size, name, value }),
+    ]
+}
+
+/// The structures of Membership Request.
+fn membership_structures() -> Vec<Rust> {
+    vec![
+        rust!(
+            "cpb_membership_host_config",
+            MembershipHostConfigFields {
+                struct_size,
+                max_members,
+                max_admission_requests,
+                code_seconds,
+                suspend_leaving_members
+            }
+        ),
+        rust!("cpb_code_origin", CodeOriginFields { struct_size, member, means }),
+        rust!("cpb_membership_notice", MembershipNoticeFields { struct_size, kind, member }),
+    ]
+}
+
 #[test]
 fn every_structure_is_laid_out_as_the_header_lays_it_out() {
     let (types, named, enumerations) = all_types();
-    let structures: Vec<Rust> = [setup_structures(), event_structures()].into_iter().flatten().collect();
+    let structures: Vec<Rust> = [setup_structures(), event_structures(), object_structures(), membership_structures()]
+        .into_iter()
+        .flatten()
+        .collect();
     let mut covered: Vec<&str> = structures.iter().map(|structure| structure.name).collect();
     covered.sort_unstable();
     assert_eq!(covered, named);

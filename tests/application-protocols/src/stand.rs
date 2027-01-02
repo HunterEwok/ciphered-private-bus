@@ -13,7 +13,7 @@ use cpb_application_protocols_sys::{
     cpb_protocols_status, cpb_request_mode, cpb_transfer_name, cpb_unknown_outcome,
 };
 use cpb_conformance::group::{
-    self, Group, Member, begin_member_sessions, bootstrap_with_host_code, hosted_group, new_device_with,
+    self, Group, Member, begin_member_sessions, bootstrap_with_host_code, hosted_group_with, new_device_with,
     settle_network, step_ok,
 };
 use cpb_conformance::manage::{self, Change};
@@ -29,7 +29,10 @@ use cpb_sys::{
     cpb_status,
 };
 
+use crate::membership::MEMBERSHIP_REQUEST;
+use crate::membership_calls::{HostLayer, MembershipHost};
 use crate::messages::{ExchangeId, Message, Request, TransferName, packet_count, packets};
+use crate::objects::OBJECT_TRANSFER;
 use crate::protocols::{
     Cause, Definition, DescriptionSetup, Detail, Ended, ModeRule, Offered, Protocols, ProtocolsEvent, ProtocolsLog,
     Setup, configuration,
@@ -142,6 +145,8 @@ pub fn everything() -> Setup {
             longest_notification: LONGEST_NOTIFICATION,
         }),
         receipt: Some(true),
+        objects: None,
+        membership: None,
         texts: [Some("Example"), Some("Lamp 2"), None],
         kind: None,
         definitions: vec![lamp(), sensor(), files()],
@@ -158,12 +163,62 @@ struct Party {
     protocols: Option<Protocols>,
     /// The protocols it had before a restart.
     former: Vec<Protocols>,
+    /// The host of Membership Request, where its setup has one.
+    host: Option<MembershipHost>,
+    /// The group members that its application lets convey codes and obtain them.
+    allowed: BTreeMap<Vec<u8>, (bool, bool)>,
     /// The exchanges its application refused with an error, each with the device and the protocol.
     refused: BTreeSet<(Vec<u8>, u16, ExchangeId)>,
     /// The identifiers its library made, in order.
     made: Vec<ExchangeId>,
     /// How far the test has read its incoming transfers in the history, for a device of another maker.
     read: BTreeSet<usize>,
+}
+
+impl Party {
+    /// Gives a host made anew the records of the one before, and says again what its application allows.
+    fn give_back(&mut self, host: &MembershipHost) -> Result<(), Failure> {
+        let records = self.host.as_ref().map(MembershipHost::records).unwrap_or_default();
+        for (member, record) in records {
+            let status = host.load_record(&member, &record)?;
+            if status != OK {
+                return Err(Failure::from(format!("cpb_membership_host_load_record returned {status:?}")));
+            }
+        }
+        for (member, (convey, obtain)) in &self.allowed {
+            let status = host.allow(member, *convey, *obtain)?;
+            if status != OK {
+                return Err(Failure::from(format!("cpb_membership_host_allow returned {status:?}")));
+            }
+        }
+        self.host = Some(host.clone());
+        Ok(())
+    }
+}
+
+/// Whether the host of a group is among the parties of a stand.
+#[derive(Debug)]
+enum Host {
+    NoParty,
+    Party(Option<Box<Setup>>),
+}
+
+/// The place of the host among the parties of a stand whose host runs the protocols.
+const HOST_PLACE: usize = 1;
+
+/// The core of a device with `setup`; one of another maker has the default limits.
+fn core_of(suite: cpb_cipher_suite, setup: Option<&Setup>) -> DeviceConfig {
+    let mut config = DeviceConfig::new(suite);
+    if let Some(setup) = setup {
+        config.limits.max_open_transfers = setup.max_open_transfers;
+        config.limits.receive_window = setup.receive_window;
+        config.limits.max_queued_packets = setup.max_queued_packets;
+        if let Some(host) = setup.membership.and_then(|membership| membership.host) {
+            config.limits.max_bootstrapping_codes = host.max_bootstrapping_codes;
+            config.limits.max_admission_requests = host.max_admission_requests;
+        }
+    }
+    config
 }
 
 /// The group of a test and its members.
@@ -182,15 +237,15 @@ pub struct Stand {
 }
 
 /// A call into the protocols: the object, its core and the time of the world.
-type Command<'a> = &'a mut dyn FnMut(*mut cpb_protocols, *mut cpb_core, u64) -> cpb_protocols_status;
+pub(crate) type Command<'a> = &'a mut dyn FnMut(*mut cpb_protocols, *mut cpb_core, u64) -> cpb_protocols_status;
 
 /// A pointer to bytes for the library: NULL for none, as the header asks.
-fn pointer_to<Item>(items: &[Item]) -> *const Item {
+pub(crate) fn pointer_to<Item>(items: &[Item]) -> *const Item {
     if items.is_empty() { std::ptr::null() } else { items.as_ptr() }
 }
 
 /// The device as the library takes its name.
-fn key_reference(bytes: &[u8]) -> Result<cpb_key_reference, Failure> {
+pub(crate) fn key_reference(bytes: &[u8]) -> Result<cpb_key_reference, Failure> {
     let mut reference = cpb_key_reference::default();
     let place = reference.bytes.get_mut(..bytes.len()).ok_or("a key reference that is too long")?;
     place.copy_from_slice(bytes);
@@ -229,31 +284,68 @@ impl Stand {
     ///
     /// A step did not give what the texts say.
     pub fn running(test: &str, seed: u64, setups: Vec<Option<Setup>>) -> Result<Self, Failure> {
+        Self::formed(test, seed, setups, Host::NoParty)
+    }
+
+    /// A group whose host is a party too, the second after the first of `setups`; without a setup it is of another maker.
+    /// It began a session with its protocols made, as the members did after it.
+    ///
+    /// # Errors
+    ///
+    /// A step did not give what the texts say.
+    pub fn hosting(test: &str, seed: u64, host: Option<Setup>, setups: Vec<Option<Setup>>) -> Result<Self, Failure> {
+        let mut stand = Self::formed(test, seed, setups, Host::Party(host.map(Box::new)))?;
+        let call = stand.world.start_session(stand.group.host.device)?;
+        step_ok(&stand.world, test, "api.md 3.1, 4.3", call)?;
+        begin_member_sessions(&mut stand.world, test, &stand.group)?;
+        stand.begin = stand.world.mark();
+        Ok(stand)
+    }
+
+    fn formed(test: &str, seed: u64, setups: Vec<Option<Setup>>, host: Host) -> Result<Self, Failure> {
         let mut world = World::new(seed);
         let suite = suite_of_the_run()?;
-        let mut group = hosted_group(&mut world, test, suite)?;
+        let host_config = match &host {
+            Host::Party(setup) => core_of(suite, setup.as_deref()),
+            Host::NoParty => core_of(suite, None),
+        };
+        // A host with few places for admission requests admits the members one by one.
+        let one_by_one =
+            usize::try_from(host_config.limits.max_admission_requests).is_ok_and(|most| most < setups.len());
+        let mut group = hosted_group_with(&mut world, test, host_config)?;
         for (number, setup) in (1_usize..).zip(&setups) {
             let name = format!("member {number}");
-            let mut config = DeviceConfig::new(suite);
-            if let Some(setup) = setup {
-                config.limits.max_open_transfers = setup.max_open_transfers;
-                config.limits.receive_window = setup.receive_window;
-                config.limits.max_queued_packets = setup.max_queued_packets;
-            }
-            let device = new_device_with(&mut world, test, &name, config)?;
+            let device = new_device_with(&mut world, test, &name, core_of(suite, setup.as_ref()))?;
             bootstrap_with_host_code(&mut world, test, &group, device, name.as_bytes())?;
+            if one_by_one {
+                group::admit_held_devices(&mut world, test, &mut group)?;
+            }
         }
-        group::admit_held_devices(&mut world, test, &mut group)?;
-        let parties = group.members.iter().cloned().zip(setups).map(|(member, setup)| Party {
+        if !one_by_one {
+            group::admit_held_devices(&mut world, test, &mut group)?;
+        }
+        let mut members: Vec<(Member, Option<Setup>)> = group.members.iter().cloned().zip(setups).collect();
+        if let Host::Party(setup) = host {
+            members.insert(HOST_PLACE.min(members.len()), (group.host.clone(), setup.map(|setup| *setup)));
+        }
+        let parties = members.into_iter().map(|(member, setup)| Party {
             member,
             setup,
             protocols: None,
             former: Vec::new(),
+            host: None,
+            allowed: BTreeMap::new(),
             refused: BTreeSet::new(),
             made: Vec::new(),
             read: BTreeSet::new(),
         });
-        let forms = [crate::messages::ECHO, crate::messages::DEVICE_DESCRIPTION, crate::messages::TRANSFER_RECEIPT];
+        let forms = [
+            crate::messages::ECHO,
+            crate::messages::DEVICE_DESCRIPTION,
+            crate::messages::TRANSFER_RECEIPT,
+            OBJECT_TRANSFER,
+            MEMBERSHIP_REQUEST,
+        ];
         let forms = forms.into_iter().chain([LAMP, SENSOR]).collect();
         let begin = world.mark();
         let mut stand = Self { test: test.to_owned(), parties: parties.collect(), begin, forms, group, world };
@@ -276,6 +368,7 @@ impl Stand {
             Ok(protocols) => protocols.define(&setup),
             Err(status) => Some(("cpb_protocols_init", *status)),
         };
+        let core = device.core()?;
         if let Ok(protocols) = &made {
             device.layer = Some(Box::new(protocols.clone()));
         }
@@ -289,6 +382,16 @@ impl Stand {
         let party = self.party_mut(party)?;
         party.former.extend(party.protocols.take());
         party.protocols = made.ok();
+        if let Some(host) = setup.membership.and_then(|membership| membership.host) {
+            let passes_events_twice = host.passes_events_twice;
+            let host = MembershipHost::make(core, host)
+                .map_err(|status| Failure::from(format!("cpb_membership_host_init returned {status:?}")))?;
+            party.give_back(&host)?;
+            let protocols = party.protocols.clone();
+            if let (Some(protocols), Some(device)) = (protocols, self.world.devices.get_mut(position)) {
+                device.layer = Some(Box::new(HostLayer { protocols, host, passes_events_twice }));
+            }
+        }
         Ok(self.world.after_layer_call(position, "the protocols were made".to_owned())?)
     }
 
@@ -336,6 +439,76 @@ impl Stand {
         self.party(party)?.protocols.clone().ok_or_else(|| Failure::from("this member has no protocols"))
     }
 
+    /// The host of Membership Request of a member.
+    ///
+    /// # Errors
+    ///
+    /// The member has none.
+    pub fn membership_host(&self, party: usize) -> Result<MembershipHost, Failure> {
+        self.party(party)?.host.clone().ok_or_else(|| Failure::from("this member has no host of Membership Request"))
+    }
+
+    /// The application of the host lets a group member convey codes and obtain them, now and after a restart.
+    ///
+    /// # Errors
+    ///
+    /// The library refused.
+    pub fn allow(&mut self, party: usize, member: &[u8], convey: bool, obtain: bool) -> Result<(), Failure> {
+        let status = self.membership_host(party)?.allow(member, convey, obtain)?;
+        self.party_mut(party)?.allowed.insert(member.to_vec(), (convey, obtain));
+        self.check_membership(
+            &[],
+            "4.1",
+            "the application says what a group member may do",
+            &format!("{status:?}"),
+            status == OK,
+        )
+    }
+
+    /// The application of the host does not say again after a restart what it allows.
+    ///
+    /// # Errors
+    ///
+    /// There is no such member.
+    pub fn forget_what_is_allowed(&mut self, party: usize) -> Result<(), Failure> {
+        self.party_mut(party)?.allowed.clear();
+        Ok(())
+    }
+
+    /// Checks one sentence of docs/spec/membership-request.md.
+    ///
+    /// # Errors
+    ///
+    /// The library did not do what a required sentence says.
+    pub fn check_membership(
+        &self,
+        rows: &[&str],
+        section: &str,
+        expected: &str,
+        observed: &str,
+        held: bool,
+    ) -> Result<(), Failure> {
+        let section = format!("membership-request.md {section}");
+        self.check_as(Strength::Required, (rows, &section), expected, observed, held)
+    }
+
+    /// As `check_membership`, for a sentence with SHOULD or RECOMMENDED.
+    ///
+    /// # Errors
+    ///
+    /// The result line cannot be written.
+    pub fn check_membership_recommended(
+        &self,
+        rows: &[&str],
+        section: &str,
+        expected: &str,
+        observed: &str,
+        held: bool,
+    ) -> Result<(), Failure> {
+        let section = format!("membership-request.md {section}");
+        self.check_as(Strength::Recommended, (rows, &section), expected, observed, held)
+    }
+
     /// Checks one sentence of docs/spec/application-protocols.md.
     ///
     /// # Errors
@@ -349,7 +522,25 @@ impl Stand {
         observed: &str,
         held: bool,
     ) -> Result<(), Failure> {
-        self.check_as(Strength::Required, (rows, section), expected, observed, held)
+        let section = format!("application-protocols.md {section}");
+        self.check_as(Strength::Required, (rows, &section), expected, observed, held)
+    }
+
+    /// Checks one sentence of docs/spec/object-transfer.md.
+    ///
+    /// # Errors
+    ///
+    /// The library did not do what a required sentence says.
+    pub fn check_object(
+        &self,
+        rows: &[&str],
+        section: &str,
+        expected: &str,
+        observed: &str,
+        held: bool,
+    ) -> Result<(), Failure> {
+        let section = format!("object-transfer.md {section}");
+        self.check_as(Strength::Required, (rows, &section), expected, observed, held)
     }
 
     /// Checks a sentence the document recommends: a miss is a deviation.
@@ -365,7 +556,8 @@ impl Stand {
         observed: &str,
         held: bool,
     ) -> Result<(), Failure> {
-        self.check_as(Strength::Recommended, (rows, section), expected, observed, held)
+        let section = format!("application-protocols.md {section}");
+        self.check_as(Strength::Recommended, (rows, &section), expected, observed, held)
     }
 
     fn check_as(
@@ -376,8 +568,7 @@ impl Stand {
         observed: &str,
         held: bool,
     ) -> Result<(), Failure> {
-        let section = format!("application-protocols.md {section}");
-        let claim = Claim { test: &self.test, requirements, section: &section, expected, strength };
+        let claim = Claim { test: &self.test, requirements, section, expected, strength };
         check(&self.world, claim, observed, held)
     }
 
@@ -392,7 +583,12 @@ impl Stand {
 
     /// Makes a call into the protocols of a member and answers what follows; what the member sends stays
     /// in flight.
-    fn call(&mut self, party: usize, name: &str, command: Command<'_>) -> Result<cpb_protocols_status, Failure> {
+    pub(crate) fn call(
+        &mut self,
+        party: usize,
+        name: &str,
+        command: Command<'_>,
+    ) -> Result<cpb_protocols_status, Failure> {
         let now = self.world.now;
         let status = self.protocols(party)?.call(|object, core| command(object, core, now));
         let position = self.position(party)?;
@@ -401,7 +597,7 @@ impl Stand {
     }
 
     /// As `call`, for a call that makes an identifier: checks that it is new (Section 3.3).
-    fn call_making(
+    pub(crate) fn call_making(
         &mut self,
         party: usize,
         name: &str,
@@ -1204,6 +1400,10 @@ impl Stand {
             let Some(Message::Error { exchange, code, .. }) = transfer.message() else { continue };
             let requester = self.parties.iter().find(|other| other.member.device == transfer.receiver);
             let Some(requester) = requester else { continue };
+            // The host of Membership Request refuses what the protocols gave it: the application does not choose.
+            if transfer.protocol == MEMBERSHIP_REQUEST {
+                continue;
+            }
             let key = (requester.member.reference.clone(), transfer.protocol, exchange);
             if NOT_EXECUTED.contains(&code) && executed.contains_key(&key) && !party.refused.contains(&key) {
                 found.push(format!("the exchange {exchange} was executed and answered with the error {code:#06x}"));

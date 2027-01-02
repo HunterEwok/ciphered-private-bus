@@ -5,10 +5,12 @@
 
 use core::ffi::CStr;
 
+use cpb::device::bootstrap_codes::CodeCloseReason;
 use cpb::device::transfers::{Direction, EndReason};
 use cpb::status::Status;
 use cpb_application_protocols::{
-    Cause, ErrorCode, Execution, LogCause, Notifications, Refusal, RequestMode, TransferReceipt,
+    Cause, CodeMeans, ErrorCode, Execution, LogCause, Notifications, ObjectResult, OfferAnswer, Refusal, RequestMode,
+    TransferReceipt,
 };
 
 /// `CPB_REQUEST_MODE_NOT_TOLD`.
@@ -118,6 +120,10 @@ statuses! {
     CoreBusy = 24, c"The core has no room for a transfer.", Refusal::LogicalDeviceBusy;
     /// `CPB_PROTOCOLS_STATUS_CORE_REFUSED`.
     CoreRefused = 25, c"The core refused.";
+    /// `CPB_PROTOCOLS_STATUS_SUITE_NOT_BUILT`.
+    SuiteNotBuilt = 26, c"The library was built without the cipher suite of the group.", Refusal::SuiteNotBuilt;
+    /// `CPB_PROTOCOLS_STATUS_NOT_HOST`.
+    NotHost = 27, c"The other device is not the host of the group.", Refusal::NotHost;
 }
 
 impl ProtocolsStatus {
@@ -229,9 +235,32 @@ pub(crate) const fn cause_kind(cause: Option<Cause>) -> u32 {
     }
 }
 
+/// The `cpb_object_offer_answer` with this value.
+pub(crate) fn offer_answer_of(value: u32) -> Option<OfferAnswer> {
+    OfferAnswer::ALL.into_iter().find(|answer| u32::from(answer.value()) == value)
+}
+
+/// The `cpb_object_result` with this value.
+pub(crate) fn object_result_of(value: u32) -> Option<ObjectResult> {
+    ObjectResult::ALL.into_iter().find(|result| u32::from(result.value()) == value)
+}
+
+/// `cpb_code_means`.
+pub(crate) const fn code_means(means: CodeMeans) -> u32 {
+    match means {
+        CodeMeans::Conveyed => 1,
+        CodeMeans::Obtained => 2,
+    }
+}
+
 /// The transfer direction with this value of `cpb_transfer_direction`.
 pub(crate) fn direction_of(value: u32) -> Option<Direction> {
     [Direction::Outgoing, Direction::Incoming].into_iter().find(|direction| direction.value() == value)
+}
+
+/// The reason with this value of `cpb_code_close_reason`.
+pub(crate) fn close_reason_of(value: u32) -> Option<CodeCloseReason> {
+    CodeCloseReason::ALL.into_iter().find(|reason| reason.value() == value)
 }
 
 /// The reason with this value of `cpb_transfer_end_reason`.
@@ -249,7 +278,7 @@ pub(crate) fn end_reason_of(value: u32) -> Option<EndReason> {
 }
 
 /// The causes of `cpb_protocols_log_cause`, in the order of the header, which begins at 1.
-pub(crate) const LOG_CAUSES: [LogCause; 28] = [
+pub(crate) const LOG_CAUSES: [LogCause; 38] = [
     LogCause::UnreadableMessage,
     LogCause::UnreadableRequest,
     LogCause::ProtocolNotTaken,
@@ -278,6 +307,16 @@ pub(crate) const LOG_CAUSES: [LogCause; 28] = [
     LogCause::NoRoomForMessage,
     LogCause::NotSent,
     LogCause::TransferNotForgotten,
+    LogCause::OperationNotSupported,
+    LogCause::MalformedApplicationData,
+    LogCause::NotHost,
+    LogCause::MembershipNotAllowed,
+    LogCause::CodeUndecided,
+    LogCause::CodeOpenAlready,
+    LogCause::NoRoomForCode,
+    LogCause::CodeNotOpened,
+    LogCause::RecordNotStored,
+    LogCause::SuspensionNotChanged,
 ];
 
 /// The first value of `cpb_protocols_log_cause`.

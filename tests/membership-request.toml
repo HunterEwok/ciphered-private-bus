@@ -1,0 +1,649 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Every requirement of the application protocol Membership Request (docs/spec/membership-request.md) and the
+# tests that check it, in the form of tests/application-protocols.toml:
+# .github/scripts/check_protocol_requirements.py checks every table. An identifier is never reused.
+#
+#   [[keyword]]    a sentence with a key word of BCP 14
+#   [[statement]]  another sentence of Sections 2 to 7 on what a device discards, sends or executes
+#   [[table_row]]  a row of the tables of 3.3, 3.5, 6, 7 and Appendix B, by its first cell
+#   [[example]]    a section of Appendix A
+
+[[keyword]]
+id = "MP-001"
+section = "1"
+phrase = "A device that implements it as a requester or as the host implements all the rules for that role; a host MAY leave out requests that it never allows and answers them with `not_supported`."
+tests = ["tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says"]
+
+[[keyword]]
+id = "MP-002"
+section = "3"
+phrase = "A device MUST read the fields it knows and skip the bytes after them, and MUST NOT send bytes after the fields this document defines."
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_requests_of_members", "tests/application-protocols/tests/fuzz_membership.rs::fuzz_responses_of_the_host", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::a_state_nobody_knows_is_read_as_unknown", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_rules.rs::the_host_skips_added_fields", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[keyword]]
+id = "MP-003"
+section = "3.2"
+phrase = "The requester MUST NOT show it to anybody but the person who asked for it, and MUST erase it once the code is no longer open."
+party = "application"
+tests = []
+outside = "The library gives the code to the application with the response and keeps no copy to show; whom the application shows it to, and when it erases it, is not seen through the interface."
+
+[[keyword]]
+id = "MP-004"
+section = "4.1"
+phrase = "Until it has allowed a group member to, the host MUST NOT execute `convey_code` and `issue_code` of that group member, and its error is `not_allowed`."
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_damaged_code_is_malformed_whoever_conveys_it", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order", "tests/application-protocols/tests/membership_rules.rs::the_application_says_who_may_bring_devices", "tests/application-protocols/tests/membership_rules.rs::the_host_waits_for_the_word_of_its_application"]
+
+[[keyword]]
+id = "MP-005"
+section = "4.2"
+phrase = "A host that suspends a group member, or takes a group state that no longer names it, SHOULD close the open code of that group member."
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_member_that_may_not_ask_has_no_code_open"]
+
+[[keyword]]
+id = "MP-006"
+section = "4.3"
+phrase = "When the application of the host shows an admission request that came of a conveyed code, it MUST show with it which group member conveyed the code or obtained it."
+party = "application"
+tests = []
+outside = "What an application shows to the group owner is not seen through the interface."
+
+[[keyword]]
+id = "MP-007"
+section = "4.3"
+phrase = "The host MUST know this for as long as it holds the admission request, also after a restart."
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device", "tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device"]
+
+[[keyword]]
+id = "MP-008"
+section = "4.3"
+phrase = "If the host holds an admission request and does not know how its code came to it, the application MUST show that it does not know."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device"]
+not_reached = "what the application shows: the library says that it does not know who brought the code"
+
+[[keyword]]
+id = "MP-009"
+section = "4.3"
+phrase = "It MUST NOT show such a device as one whose code was entered on the host."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::who_brought_a_code_in_vain_did_not_bring_the_device"]
+not_reached = "what the application shows: the library names a group member only where one brought the code, and says of none that it was entered on the host"
+
+[[keyword]]
+id = "MP-010"
+section = "4.4"
+phrase = "It MUST NOT write the digits to nonvolatile memory, MUST erase them once the exchange of `convey_code` has an outcome, and MUST NOT convey them in a new request unless a person has entered them again."
+tests = ["tests/application-protocols/tests/membership_requester.rs::a_member_without_the_permission_asks_nothing", "tests/application-protocols/tests/membership_requester.rs::the_digits_are_gone_once_the_host_has_answered"]
+not_reached = "that the application writes the digits nowhere and has a person enter them again: the library keeps them in its memory until the exchange has an outcome, and sends them in copies of the same request alone"
+
+[[keyword]]
+id = "MP-011"
+section = "5.1"
+phrase = "Once it has the response, it MUST erase the records of its CPB logical device and its device key, and it is then a device outside the group."
+party = "application"
+tests = []
+outside = "The application erases the records it stored for the core and the key of the device once it has the response."
+
+[[keyword]]
+id = "MP-012"
+section = "5.2"
+phrase = "The host MUST write in nonvolatile memory that the device is leaving before it sends the response, and MUST keep it for as long as its group state names the key of the device."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_device_is_leaving_once_it_is_recorded", "tests/application-protocols/tests/membership_leave.rs::a_host_without_room_records_no_leaving", "tests/application-protocols/tests/membership_leave.rs::a_leaving_device_is_held_until_it_is_removed", "tests/application-protocols/tests/membership_leave.rs::a_record_that_fails_leaves_nothing_behind"]
+
+[[keyword]]
+id = "MP-013"
+section = "5.2"
+phrase = "The application of the host MUST show the group owner that the device has asked to leave."
+party = "application"
+tests = []
+outside = "What an application shows to the group owner is not seen through the interface."
+
+[[keyword]]
+id = "MP-014"
+section = "5.2"
+phrase = "The host MAY suspend the device until then ([GOALS], goal 9)."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_leaving_device_may_be_suspended"]
+
+[[keyword]]
+id = "MP-015"
+section = "5.2"
+phrase = "The host leaves it suspended if it was, and the application SHOULD show the group owner that the device is still there."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_leaving_device_that_comes_back_is_shown"]
+not_reached = "what the application shows: the library tells it that the device is still there"
+
+[[keyword]]
+id = "MP-016"
+section = "8.1"
+phrase = "An application SHOULD allow the conveying of codes only to group members that the group owner has chosen for it."
+party = "application"
+tests = []
+outside = "The group owner decides which group members the application of the host allows to convey codes."
+
+[[statement]]
+id = "MS-001"
+section = "3"
+phrase = "The host takes a request whose operation it does not know for one of the mode at most once and answers it with the error `not_supported`."
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_requests_of_members", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[statement]]
+id = "MS-002"
+section = "3"
+phrase = "A device that is not the host of the group state it holds answers every request of this protocol so."
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_device_that_is_not_the_host_reads_no_body", "tests/application-protocols/tests/membership_rules.rs::only_the_host_answers"]
+
+[[statement]]
+id = "MS-003"
+section = "3.1"
+phrase = "With `device_code`, `code` is a whole BootstrappingCodeFromDevice ([FORMAT], Section 8.1)."
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[statement]]
+id = "MS-004"
+section = "3.1"
+phrase = "With `short_code`, `code` is the digits of a short bootstrapping code in ASCII, as many as the cipher suite of the group has ([FORMAT], Section 8.6)."
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::every_short_code_is_sent", "tests/application-protocols/tests/membership_requester.rs::what_is_no_request_is_not_sent", "tests/application-protocols/tests/membership_rules.rs::numbers_close_to_those_left_out_are_codes", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[statement]]
+id = "MS-005"
+section = "3.1"
+phrase = "The host opens the code as if it had been entered on the host itself: for one bootstrapping and for a limited time that the host sets."
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_code_closes_when_its_time_passes", "tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device", "tests/application-protocols/tests/membership_rules.rs::a_new_device_waits_for_room_in_the_core"]
+
+[[statement]]
+id = "MS-006"
+section = "3.1"
+phrase = "The response has an empty body, and means that the code is open."
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says"]
+
+[[statement]]
+id = "MS-007"
+section = "3.1"
+phrase = "A code that the host cannot read, another number of digits or a number that is no short bootstrapping code gives the error `malformed_request`, and a short code in a cipher suite without short codes, or a form the host does not know, the error `not_supported`."
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_requests_of_members", "tests/application-protocols/tests/membership_rules.rs::a_damaged_code_is_malformed_whoever_conveys_it", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order", "tests/application-protocols/tests/membership_rules.rs::numbers_close_to_those_left_out_are_codes", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[statement]]
+id = "MS-008"
+section = "3.2"
+phrase = "The host issues a bootstrapping code, opens it for a limited time that it sets, and answers with the BootstrappingCode ([FORMAT], Section 8.1)."
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_code_closes_when_its_time_passes", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device"]
+
+[[statement]]
+id = "MS-009"
+section = "3.2"
+phrase = "The code names no new device: a group member that holds a new device in its hand seldom knows its key."
+tests = ["tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device"]
+
+[[statement]]
+id = "MS-010"
+section = "3.3"
+phrase = "The requester knows that name also when the response was lost, and the host never gives it to another code."
+tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_nothing_of_other_codes", "tests/application-protocols/tests/membership_requester.rs::a_lost_response_comes_with_another_copy"]
+
+[[statement]]
+id = "MS-011"
+section = "3.3"
+phrase = "The host keeps codes by the pair of requester and exchange identifier, and answers a requester only about its own."
+tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_nothing_of_other_codes"]
+
+[[statement]]
+id = "MS-012"
+section = "3.3"
+phrase = "A host keeps its open codes in volatile memory only ([FORMAT], Sections 8.1 and 8.6), so after a restart it holds none, and a code that was open is `unknown`."
+tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_nothing_of_other_codes"]
+
+[[statement]]
+id = "MS-013"
+section = "3.3"
+phrase = "How long the host remembers the state of a code that is no longer open is its own choice; one that is `awaiting_decision` it knows as long as it holds the admission request (Section 4.3)."
+tests = ["tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device"]
+
+[[statement]]
+id = "MS-014"
+section = "3.3"
+phrase = "A requester that takes a value it does not know reads it as `unknown`."
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_responses_of_the_host", "tests/application-protocols/tests/membership_requester.rs::a_state_nobody_knows_is_read_as_unknown", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[statement]]
+id = "MS-015"
+section = "3.3"
+phrase = "Each question is a new exchange."
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document"]
+
+[[statement]]
+id = "MS-016"
+section = "3.3"
+phrase = "The requester lengthens the interval between questions as it does between copies ([APPLICATION-PROTOCOLS], Section 3.5)."
+party = "application"
+tests = []
+outside = "The application decides when it asks again; the library sends nothing by itself."
+
+[[statement]]
+id = "MS-017"
+section = "3.4"
+phrase = "The response has an empty body, and means that the host has recorded it in nonvolatile memory (Section 5)."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_device_is_leaving_once_it_is_recorded", "tests/application-protocols/tests/membership_leave.rs::a_host_without_room_records_no_leaving", "tests/application-protocols/tests/membership_leave.rs::a_record_that_fails_leaves_nothing_behind", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says"]
+
+[[statement]]
+id = "MS-018"
+section = "3.4"
+phrase = "The request is idempotent: a second one about the same device changes nothing, and a copy that arrives after a restart of the host is answered like the first."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_device_is_leaving_once_it_is_recorded", "tests/application-protocols/tests/membership_leave.rs::a_leaving_device_is_held_until_it_is_removed"]
+
+[[statement]]
+id = "MS-019"
+section = "3.5"
+phrase = "The protocol has no error codes of its own and uses those of the form as [APPLICATION-PROTOCOLS], Section 3.9, defines them."
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_requests_of_members", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_has_to_fit_the_response", "tests/application-protocols/tests/membership_leave.rs::a_record_that_fails_leaves_nothing_behind", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_rules.rs::a_host_without_a_place_reads_no_body", "tests/application-protocols/tests/membership_rules.rs::an_empty_body_without_a_place_gets_busy", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order", "tests/application-protocols/tests/membership_rules.rs::what_is_left_out_is_not_supported", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[statement]]
+id = "MS-020"
+section = "3.5"
+phrase = "The protocol has no notifications."
+tests = ["tests/application-protocols/tests/membership_requester.rs::what_is_no_request_is_not_sent", "tests/application-protocols/tests/membership_rules.rs::the_host_takes_one_packet_and_no_notification", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[statement]]
+id = "MS-021"
+section = "4.1"
+phrase = "`code_state` and `leave` need no such permission, since they concern only the requester."
+tests = ["tests/application-protocols/tests/membership_rules.rs::the_application_says_who_may_bring_devices"]
+
+[[statement]]
+id = "MS-022"
+section = "4.2"
+phrase = "The host holds at most one code of a requester that is open or awaits a decision, conveyed and issued codes counted together."
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_later_code_takes_the_place_of_an_open_one", "tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next", "tests/application-protocols/tests/membership_rules.rs::the_same_code_takes_its_own_place"]
+
+[[statement]]
+id = "MS-023"
+section = "4.2"
+phrase = "If an earlier code of the requester is open, a new one takes its place: the host opens the new code and closes the earlier one, whose state becomes `revoked`."
+tests = ["tests/application-protocols/tests/membership_requester.rs::a_lost_code_is_closed_by_the_next", "tests/application-protocols/tests/membership_rules.rs::a_later_code_takes_the_place_of_an_open_one", "tests/application-protocols/tests/membership_rules.rs::codes_that_come_together_leave_one_open", "tests/application-protocols/tests/membership_rules.rs::the_same_code_takes_its_own_place"]
+
+[[statement]]
+id = "MS-024"
+section = "4.2"
+phrase = "If an earlier code of the requester awaits the decision of the group owner, the error is `busy`."
+tests = ["tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order"]
+
+[[statement]]
+id = "MS-025"
+section = "4.2"
+phrase = "A code that is open already because it was entered on the host or conveyed by another group member stays as it is, and the error is `busy`."
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_code_open_from_elsewhere_stays"]
+
+[[statement]]
+id = "MS-026"
+section = "4.3"
+phrase = "It holds an admission request in nonvolatile memory ([FORMAT], Section 8.5), and the requester has to last as long."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::a_record_that_fails_leaves_nothing_behind", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device", "tests/application-protocols/tests/membership_rules.rs::a_new_device_waits_for_room_in_the_core"]
+
+[[statement]]
+id = "MS-027"
+section = "4.4"
+phrase = "Conveying the code changes neither count: the new device counts the attempts of its window, and the host those with the code it holds."
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_short_code_closes_after_failed_checks"]
+
+[[statement]]
+id = "MS-028"
+section = "4.4"
+phrase = "A copy of the same request is no new request: the host executes it at most once, and after a restart of the host not at all."
+tests = ["tests/application-protocols/tests/membership_requester.rs::a_lost_response_comes_with_another_copy", "tests/application-protocols/tests/membership_requester.rs::the_digits_are_gone_once_the_host_has_answered", "tests/application-protocols/tests/membership_rules.rs::a_copy_opens_no_code_again", "tests/application-protocols/tests/membership_rules.rs::an_event_passed_twice_is_taken_once"]
+
+[[statement]]
+id = "MS-029"
+section = "5.1"
+phrase = "The device sends `leave` when a person decides on it that it is to leave the group."
+party = "application"
+tests = []
+outside = "The application sends the request when a person decides it; the library sends none by itself."
+
+[[statement]]
+id = "MS-030"
+section = "5.1"
+phrase = "Until it has erased them it is a group member and the host can still suspend it."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_leaving_device_may_be_suspended"]
+
+[[statement]]
+id = "MS-031"
+section = "5.1"
+phrase = "The host cannot leave with this request, since it has no transfers to itself."
+tests = ["tests/application-protocols/tests/membership_requester.rs::the_host_cannot_leave"]
+
+[[statement]]
+id = "MS-032"
+section = "5.2"
+phrase = "Only a group state without the device removes it."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_leaving_device_is_held_until_it_is_removed"]
+
+[[statement]]
+id = "MS-033"
+section = "5.2"
+phrase = "A new group state begins without suspensions, so if it still names the device, the host suspends it anew."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_leaving_device_may_be_suspended"]
+
+[[statement]]
+id = "MS-034"
+section = "5.2"
+phrase = "If the group owner decides that the device stays, the host forgets the request and cancels the suspension it made because of it."
+tests = ["tests/application-protocols/tests/membership_host.rs::a_place_is_free_again_once_a_device_stays", "tests/application-protocols/tests/membership_leave.rs::a_device_that_stays_is_leaving_no_more"]
+
+[[statement]]
+id = "MS-035"
+section = "5.2"
+phrase = "The host sends nothing about this to other group members."
+tests = ["tests/application-protocols/tests/membership_leave.rs::the_others_hear_nothing_of_it"]
+
+[[statement]]
+id = "MS-036"
+section = "5.2"
+phrase = "They hold the device for a group member until a group state without it reaches them, and a transfer to it brings no response."
+tests = ["tests/application-protocols/tests/membership_leave.rs::the_others_hear_nothing_of_it"]
+
+[[statement]]
+id = "MS-037"
+section = "5.2"
+phrase = "A group copy does not hold the requests to leave ([FORMAT], Section 11.5)."
+tests = ["tests/application-protocols/tests/membership_rules.rs::only_the_host_answers"]
+
+[[statement]]
+id = "MS-038"
+section = "6.2"
+phrase = "The host sets its receive limit for this protocol to one data packet, and a requester that asks for codes in suite 0x0003 or 0x0004 sets it to three ([APPLICATION-PROTOCOLS], Section 7.3)."
+tests = ["tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_has_to_fit_the_response", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::each_side_takes_what_it_needs", "tests/application-protocols/tests/membership_rules.rs::the_host_takes_one_packet_and_no_notification"]
+
+[[statement]]
+id = "MS-039"
+section = "3.3"
+phrase = "That `unknown` is always allowed is said for the requester, which has to be ready for it at any time: a host that holds the admission request and knows its code answers `awaiting_decision`, also after a restart."
+tests = ["tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next"]
+
+[[statement]]
+id = "MS-040"
+section = "3.5"
+phrase = "Its `busy` there means that the host has no room to take the request, and it answers so without looking at the body."
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_host_without_a_place_reads_no_body", "tests/application-protocols/tests/membership_rules.rs::an_empty_body_without_a_place_gets_busy"]
+
+[[statement]]
+id = "MS-041"
+section = "3.5"
+phrase = "Of the errors of this section the host then sends the first that holds, in this order:"
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_damaged_code_is_malformed_whoever_conveys_it", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order", "tests/application-protocols/tests/membership_rules.rs::what_is_left_out_is_not_supported"]
+
+[[statement]]
+id = "MS-042"
+section = "3.5"
+phrase = "A device that is not the host sends `not_supported` without reading the body."
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_device_that_is_not_the_host_reads_no_body"]
+
+[[table_row]]
+id = "ML-001"
+section = "3.3"
+first_cell = "`open`"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_state_nobody_knows_is_read_as_unknown"]
+
+[[table_row]]
+id = "ML-002"
+section = "3.3"
+first_cell = "`awaiting_decision`"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device"]
+
+[[table_row]]
+id = "ML-003"
+section = "3.3"
+first_cell = "`admitted`"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device"]
+
+[[table_row]]
+id = "ML-004"
+section = "3.3"
+first_cell = "`refused`"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device"]
+
+[[table_row]]
+id = "ML-005"
+section = "3.3"
+first_cell = "`expired`"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_code_closes_when_its_time_passes"]
+
+[[table_row]]
+id = "ML-006"
+section = "3.3"
+first_cell = "`checks_failed`"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_short_code_closes_after_failed_checks"]
+
+[[table_row]]
+id = "ML-007"
+section = "3.3"
+first_cell = "`revoked`"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_person_on_the_host_closes_a_code", "tests/application-protocols/tests/membership_codes.rs::an_owner_key_update_closes_an_issued_code", "tests/application-protocols/tests/membership_requester.rs::a_lost_code_is_closed_by_the_next", "tests/application-protocols/tests/membership_rules.rs::a_later_code_takes_the_place_of_an_open_one", "tests/application-protocols/tests/membership_rules.rs::a_member_that_may_not_ask_has_no_code_open", "tests/application-protocols/tests/membership_rules.rs::codes_that_come_together_leave_one_open", "tests/application-protocols/tests/membership_rules.rs::the_same_code_takes_its_own_place"]
+
+[[table_row]]
+id = "ML-008"
+section = "3.3"
+first_cell = "`unknown`"
+tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_nothing_of_other_codes", "tests/application-protocols/tests/membership_requester.rs::a_state_nobody_knows_is_read_as_unknown", "tests/application-protocols/tests/membership_rules.rs::only_the_host_answers"]
+
+[[table_row]]
+id = "ML-009"
+section = "3.5"
+first_cell = "`not_supported`"
+tests = ["tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_rules.rs::a_device_that_is_not_the_host_reads_no_body", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order", "tests/application-protocols/tests/membership_rules.rs::only_the_host_answers", "tests/application-protocols/tests/membership_rules.rs::what_is_left_out_is_not_supported", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing"]
+
+[[table_row]]
+id = "ML-010"
+section = "3.5"
+first_cell = "`not_allowed`"
+tests = ["tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order", "tests/application-protocols/tests/membership_rules.rs::the_application_says_who_may_bring_devices", "tests/application-protocols/tests/membership_rules.rs::the_host_waits_for_the_word_of_its_application"]
+
+[[table_row]]
+id = "ML-011"
+section = "3.5"
+first_cell = "`malformed_request`"
+tests = ["tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_rules.rs::a_damaged_code_is_malformed_whoever_conveys_it", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing"]
+
+[[table_row]]
+id = "ML-012"
+section = "3.5"
+first_cell = "`busy`"
+tests = ["tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_rules.rs::a_code_open_from_elsewhere_stays", "tests/application-protocols/tests/membership_rules.rs::a_host_without_a_place_reads_no_body", "tests/application-protocols/tests/membership_rules.rs::a_host_without_room_is_busy", "tests/application-protocols/tests/membership_rules.rs::an_empty_body_without_a_place_gets_busy", "tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next", "tests/application-protocols/tests/membership_rules.rs::errors_come_in_one_order"]
+
+[[table_row]]
+id = "ML-013"
+section = "6.1"
+first_cell = "`operation`, `form`, `state`"
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_requests_of_members", "tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::a_state_nobody_knows_is_read_as_unknown", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing"]
+
+[[table_row]]
+id = "ML-014"
+section = "6.1"
+first_cell = "`code` of a request with a device code"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::what_is_no_request_is_not_sent", "tests/application-protocols/tests/membership_rules.rs::a_damaged_code_is_malformed_whoever_conveys_it", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing"]
+
+[[table_row]]
+id = "ML-015"
+section = "6.1"
+first_cell = "`code` of a request with a short code"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::every_short_code_is_sent", "tests/application-protocols/tests/membership_requester.rs::what_is_no_request_is_not_sent", "tests/application-protocols/tests/membership_rules.rs::numbers_close_to_those_left_out_are_codes", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing"]
+
+[[table_row]]
+id = "ML-016"
+section = "6.1"
+first_cell = "`code` of a code state"
+tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_nothing_of_other_codes", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing"]
+
+[[table_row]]
+id = "ML-017"
+section = "6.1"
+first_cell = "undecided codes of one requester"
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_later_code_takes_the_place_of_an_open_one", "tests/application-protocols/tests/membership_rules.rs::an_undecided_code_holds_up_the_next"]
+
+[[table_row]]
+id = "ML-018"
+section = "6.1"
+first_cell = "undecided codes of all requesters"
+tests = ["tests/application-protocols/tests/membership_rules.rs::a_host_without_room_is_busy"]
+
+[[table_row]]
+id = "ML-019"
+section = "6.1"
+first_cell = "time a code stays open"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_code_closes_when_its_time_passes"]
+
+[[table_row]]
+id = "ML-020"
+section = "6.2"
+first_cell = "`convey_code` with a device code, request"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document"]
+
+[[table_row]]
+id = "ML-021"
+section = "6.2"
+first_cell = "`convey_code` with a short code, request"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document"]
+
+[[table_row]]
+id = "ML-022"
+section = "6.2"
+first_cell = "`convey_code`, response"
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_responses_of_the_host", "tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says"]
+
+[[table_row]]
+id = "ML-023"
+section = "6.2"
+first_cell = "`issue_code`, request"
+tests = ["tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document"]
+
+[[table_row]]
+id = "ML-024"
+section = "6.2"
+first_cell = "`issue_code`, response"
+tests = ["tests/application-protocols/tests/membership_codes.rs::an_issued_code_brings_any_one_new_device", "tests/application-protocols/tests/membership_codes.rs::an_issued_code_has_to_fit_the_response"]
+
+[[table_row]]
+id = "ML-025"
+section = "6.2"
+first_cell = "`code_state`, request"
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document"]
+
+[[table_row]]
+id = "ML-026"
+section = "6.2"
+first_cell = "`code_state`, response"
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_responses_of_the_host", "tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says"]
+
+[[table_row]]
+id = "ML-027"
+section = "6.2"
+first_cell = "`leave`, request"
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_device_is_leaving_once_it_is_recorded", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document"]
+
+[[table_row]]
+id = "ML-028"
+section = "6.2"
+first_cell = "`leave`, response"
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_responses_of_the_host", "tests/application-protocols/tests/membership_leave.rs::a_device_is_leaving_once_it_is_recorded", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says"]
+
+[[table_row]]
+id = "ML-029"
+section = "7"
+first_cell = "Operations and forms of codes"
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_requests_of_members", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[table_row]]
+id = "ML-030"
+section = "7"
+first_cell = "Values of CodeState"
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_responses_of_the_host", "tests/application-protocols/tests/membership_requester.rs::a_state_nobody_knows_is_read_as_unknown", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[table_row]]
+id = "ML-031"
+section = "7"
+first_cell = "Bodies of `issue_code`, `code_state` and `leave`, and of the response to `code_state`"
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_responses_of_the_host", "tests/application-protocols/tests/membership_requester.rs::a_state_nobody_knows_is_read_as_unknown", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_rules.rs::the_host_skips_added_fields"]
+
+[[table_row]]
+id = "ML-032"
+section = "7"
+first_cell = "Body of `convey_code` and of the response to `issue_code`"
+tests = ["tests/application-protocols/tests/fuzz_membership.rs::fuzz_requests_of_members", "tests/application-protocols/tests/membership_requester.rs::an_answer_means_what_the_document_says", "tests/application-protocols/tests/membership_rules.rs::the_host_skips_added_fields", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[table_row]]
+id = "ML-033"
+section = "B"
+first_cell = "`convey_code` or its response is lost."
+tests = ["tests/application-protocols/tests/membership_requester.rs::a_lost_response_comes_with_another_copy", "tests/application-protocols/tests/membership_rules.rs::a_copy_opens_no_code_again", "tests/application-protocols/tests/membership_rules.rs::an_event_passed_twice_is_taken_once"]
+
+[[table_row]]
+id = "ML-034"
+section = "B"
+first_cell = "The response to `issue_code` is lost."
+tests = ["tests/application-protocols/tests/membership_requester.rs::a_lost_code_is_closed_by_the_next", "tests/application-protocols/tests/membership_requester.rs::a_lost_response_comes_with_another_copy", "tests/application-protocols/tests/membership_rules.rs::a_copy_opens_no_code_again"]
+
+[[table_row]]
+id = "ML-035"
+section = "B"
+first_cell = "The host restarts while a code is open."
+tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_nothing_of_other_codes", "tests/application-protocols/tests/membership_rules.rs::a_copy_opens_no_code_again"]
+
+[[table_row]]
+id = "ML-036"
+section = "B"
+first_cell = "The host restarts while an admission request is held."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_power_loss_between_two_records_tells_nothing_false", "tests/application-protocols/tests/membership_leave.rs::the_host_remembers_who_brought_a_device"]
+
+[[table_row]]
+id = "ML-037"
+section = "B"
+first_cell = "The requester restarts."
+tests = ["tests/application-protocols/tests/membership_codes.rs::the_host_knows_nothing_of_other_codes"]
+
+[[table_row]]
+id = "ML-038"
+section = "B"
+first_cell = "The owner key is updated while a code is open."
+tests = ["tests/application-protocols/tests/membership_codes.rs::an_owner_key_update_closes_an_issued_code"]
+
+[[table_row]]
+id = "ML-039"
+section = "B"
+first_cell = "Another device becomes the host."
+tests = ["tests/application-protocols/tests/membership_rules.rs::only_the_host_answers"]
+
+[[table_row]]
+id = "ML-040"
+section = "B"
+first_cell = "The response to `leave` is lost."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_device_is_leaving_once_it_is_recorded", "tests/application-protocols/tests/membership_requester.rs::a_lost_response_comes_with_another_copy"]
+
+[[table_row]]
+id = "ML-041"
+section = "B"
+first_cell = "The device erases its key without a response."
+tests = ["tests/application-protocols/tests/membership_leave.rs::a_leaving_device_is_held_until_it_is_removed"]
+
+[[table_row]]
+id = "ML-042"
+section = "B"
+first_cell = "The permission to send to the host is withdrawn."
+tests = ["tests/application-protocols/tests/membership_requester.rs::a_member_without_the_permission_asks_nothing"]
+
+[[example]]
+id = "ME-001"
+section = "A.1"
+tests = ["tests/application-protocols/tests/membership_vectors.rs::the_host_answers_as_the_examples_say", "tests/application-protocols/tests/membership_vectors.rs::the_requester_asks_as_the_examples_say"]
+
+[[example]]
+id = "ME-002"
+section = "A.2"
+tests = ["tests/application-protocols/tests/membership_vectors.rs::the_host_answers_as_the_examples_say", "tests/application-protocols/tests/membership_vectors.rs::the_requester_asks_as_the_examples_say"]
+
+[[example]]
+id = "ME-003"
+section = "A.3"
+tests = ["tests/application-protocols/tests/membership_vectors.rs::the_host_answers_as_the_examples_say", "tests/application-protocols/tests/membership_vectors.rs::the_requester_asks_as_the_examples_say"]
+
+[[example]]
+id = "ME-004"
+section = "A.4"
+tests = ["tests/application-protocols/tests/membership_vectors.rs::the_host_answers_as_the_examples_say", "tests/application-protocols/tests/membership_vectors.rs::the_requester_asks_as_the_examples_say"]

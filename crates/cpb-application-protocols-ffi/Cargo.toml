@@ -26,12 +26,12 @@ default = ["host", "key-in-library", "suite-0x0001", "suite-0x0002", "suite-0x00
 # The parts and the cipher suites of the core, as in the `cpb-ffi` crate.
 host = ["cpb-ffi/host"]
 key-in-library = ["cpb-ffi/key-in-library"]
-suite-0x0001 = ["cpb-ffi/suite-0x0001"]
-suite-0x0002 = ["cpb-ffi/suite-0x0002"]
-suite-0x0003 = ["cpb-ffi/suite-0x0003"]
-suite-0x0004 = ["cpb-ffi/suite-0x0004"]
-suite-0x0005 = ["cpb-ffi/suite-0x0005"]
-suite-0x0006 = ["cpb-ffi/suite-0x0006"]
+suite-0x0001 = ["cpb-ffi/suite-0x0001", "cpb-application-protocols/suite-0x0001"]
+suite-0x0002 = ["cpb-ffi/suite-0x0002", "cpb-application-protocols/suite-0x0002"]
+suite-0x0003 = ["cpb-ffi/suite-0x0003", "cpb-application-protocols/suite-0x0003"]
+suite-0x0004 = ["cpb-ffi/suite-0x0004", "cpb-application-protocols/suite-0x0004"]
+suite-0x0005 = ["cpb-ffi/suite-0x0005", "cpb-application-protocols/suite-0x0005"]
+suite-0x0006 = ["cpb-ffi/suite-0x0006", "cpb-application-protocols/suite-0x0006"]
 
 [dependencies]
 cpb = { workspace = true }

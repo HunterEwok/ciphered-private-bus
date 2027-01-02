@@ -62,6 +62,43 @@ pub struct Definition {
     pub longest_transfer: u32,
 }
 
+/// How the host of the group deals with membership requests.
+#[derive(Clone, Copy, Debug)]
+pub struct HostSetup {
+    /// The group members about which its library holds something.
+    pub max_members: u32,
+    /// How long a code of a group member stays open.
+    pub code_seconds: u32,
+    /// Whether a device that is leaving is suspended.
+    pub suspends_leaving_members: bool,
+    /// The places for bootstrapping codes of its core.
+    pub max_bootstrapping_codes: u32,
+    /// The places for admission requests of its core.
+    pub max_admission_requests: u32,
+    /// How many the host of Membership Request is told that its core has room for, if it is told another number.
+    pub told_admission_requests: Option<u32>,
+    /// Whether its application passes each event to the protocols too, before the host of Membership Request takes it.
+    pub passes_events_twice: bool,
+}
+
+/// How a device takes part in Membership Request.
+#[derive(Clone, Copy, Debug)]
+pub struct MembershipSetup {
+    /// The longest response it takes.
+    pub longest_response: u32,
+    /// What its application has of a host; none for a group member.
+    pub host: Option<HostSetup>,
+}
+
+/// How a device takes part in Object Transfer.
+#[derive(Clone, Copy, Debug)]
+pub struct ObjectSetup {
+    /// Whether it takes offers, reads and results.
+    pub answers: bool,
+    /// The most data packets of a range it asks for.
+    pub longest_response: u32,
+}
+
 /// How a device takes part in Device Description.
 #[derive(Clone, Copy, Debug)]
 pub struct DescriptionSetup {
@@ -105,6 +142,10 @@ pub struct Setup {
     pub description: Option<DescriptionSetup>,
     /// Transfer Receipt, and whether it answers.
     pub receipt: Option<bool>,
+    /// Object Transfer.
+    pub objects: Option<ObjectSetup>,
+    /// Membership Request.
+    pub membership: Option<MembershipSetup>,
     /// The manufacturer, the model and the software version.
     pub texts: [Option<&'static str>; 3],
     /// Its kind and its operating system; without them it is left to state neither.
@@ -425,6 +466,19 @@ pub enum Offered {
 /// One byte, by which offered memory is too small or off its alignment.
 const ONE_BYTE: usize = 1;
 
+impl Offered {
+    /// Where the memory begins in an aligned block, and its size, for an object that asks for `size`.
+    #[must_use]
+    pub const fn place(self, size: usize) -> (usize, usize) {
+        match self {
+            Self::Fit => (0, size),
+            Self::TwiceAsLarge => (0, size.saturating_mul(2)),
+            Self::OneByteShort => (0, size.saturating_sub(ONE_BYTE)),
+            Self::OffItsAlignment => (ONE_BYTE, size),
+        }
+    }
+}
+
 /// The configuration of `limits` above a core made with the limits `core`.
 #[must_use]
 pub fn configuration(limits: cpb_protocols_limits, core: &cpb_core_limits) -> cpb_protocols_config {
@@ -458,12 +512,7 @@ impl Protocols {
         let too_small = cpb_protocols_status::CPB_PROTOCOLS_STATUS_MEMORY_TOO_SMALL;
         let twice = size.saturating_mul(2);
         let mut memory = Memory::new(twice.saturating_add(ONE_BYTE)).ok_or(too_small)?;
-        let (start, given) = match offered {
-            Offered::Fit => (0, size),
-            Offered::TwiceAsLarge => (0, twice),
-            Offered::OneByteShort => (0, size.saturating_sub(ONE_BYTE)),
-            Offered::OffItsAlignment => (ONE_BYTE, size),
-        };
+        let (start, given) = offered.place(size);
         let mut object: *mut cpb_protocols = std::ptr::null_mut();
         // SAFETY: the block has a byte more than twice `size`, so `start` and `given` stay inside it; the core
         // is live, or NULL, which the library refuses.
@@ -540,6 +589,22 @@ impl Protocols {
                 unsafe { sys::cpb_protocols_define_transfer_receipt(object, core, answers) }
             });
             calls.push(("cpb_protocols_define_transfer_receipt", status));
+        }
+        if let Some(objects) = setup.objects {
+            let status = self.call(|object, core| {
+                // SAFETY: the object and its core are live.
+                unsafe {
+                    sys::cpb_protocols_define_object_transfer(object, core, objects.answers, objects.longest_response)
+                }
+            });
+            calls.push(("cpb_protocols_define_object_transfer", status));
+        }
+        if let Some(membership) = setup.membership {
+            let status = self.call(|object, core| {
+                // SAFETY: the object and its core are live.
+                unsafe { sys::cpb_protocols_define_membership_request(object, core, membership.longest_response) }
+            });
+            calls.push(("cpb_protocols_define_membership_request", status));
         }
         for definition in &setup.definitions {
             calls.push(("cpb_protocols_define_protocol", self.define_protocol(definition)));
@@ -656,6 +721,17 @@ impl Protocols {
     #[must_use]
     pub fn take_logs(&self) -> Vec<ProtocolsLog> {
         std::mem::take(&mut self.0.borrow_mut().logs)
+    }
+
+    /// The events from the one with this number on, those already taken too.
+    pub(crate) fn events_from(&self, first: usize) -> Vec<ProtocolsEvent> {
+        self.0.borrow().every_event.get(first..).unwrap_or_default().to_vec()
+    }
+
+    /// Whether the memory of the library holds `bytes` one after another.
+    #[must_use]
+    pub fn memory_holds(&self, bytes: &[u8]) -> bool {
+        self.0.borrow().memory.holds(bytes)
     }
 
     /// The longest part of a body the library gave to `mode_of_request`.

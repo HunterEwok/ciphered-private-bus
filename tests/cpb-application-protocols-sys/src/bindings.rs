@@ -30,6 +30,11 @@ pub const CPB_MAX_OS_VERSION_LENGTH: u32 = 32;
 pub const CPB_MAX_ASKED_PROTOCOLS: u32 = 127;
 pub const CPB_TRANSFER_LENGTH_NOT_STATED: u32 = 0;
 pub const CPB_MAX_PRIVATE_NAME_LENGTH: u32 = 255;
+pub const CPB_MAX_OBJECT_TEXT_LENGTH: u32 = 255;
+pub const CPB_APPLICATION_DATA_SALT_LENGTH: u32 = 32;
+pub const CPB_MAX_APPLICATION_DATA_ENTRY_NAME_LENGTH: u32 = 255;
+pub const CPB_MAX_APPLICATION_DATA_LENGTH: u32 = 65569;
+pub const CPB_MAX_MEMBERSHIP_RECORD_LENGTH: u32 = 140;
 pub const CPB_PROTOCOLS_API_VERSION: u32 = (CPB_PROTOCOLS_API_VERSION_MAJOR << CPB_API_VERSION_MAJOR_SHIFT)
     | (CPB_PROTOCOLS_API_VERSION_MINOR << CPB_API_VERSION_MINOR_SHIFT)
     | CPB_PROTOCOLS_API_VERSION_PATCH;
@@ -68,9 +73,11 @@ impl cpb_protocols_status {
     pub const CPB_PROTOCOLS_STATUS_RESPONSE_NOT_PERMITTED: Self = Self(23);
     pub const CPB_PROTOCOLS_STATUS_CORE_BUSY: Self = Self(24);
     pub const CPB_PROTOCOLS_STATUS_CORE_REFUSED: Self = Self(25);
+    pub const CPB_PROTOCOLS_STATUS_SUITE_NOT_BUILT: Self = Self(26);
+    pub const CPB_PROTOCOLS_STATUS_NOT_HOST: Self = Self(27);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 26] = [
+    pub const ALL: [Self; 28] = [
         Self::CPB_PROTOCOLS_STATUS_OK,
         Self::CPB_PROTOCOLS_STATUS_EMPTY,
         Self::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT,
@@ -97,6 +104,8 @@ impl cpb_protocols_status {
         Self::CPB_PROTOCOLS_STATUS_RESPONSE_NOT_PERMITTED,
         Self::CPB_PROTOCOLS_STATUS_CORE_BUSY,
         Self::CPB_PROTOCOLS_STATUS_CORE_REFUSED,
+        Self::CPB_PROTOCOLS_STATUS_SUITE_NOT_BUILT,
+        Self::CPB_PROTOCOLS_STATUS_NOT_HOST,
     ];
 
     /// The name of the value in the header, or None for a value the header does not have.
@@ -129,6 +138,8 @@ impl cpb_protocols_status {
             23 => Some("CPB_PROTOCOLS_STATUS_RESPONSE_NOT_PERMITTED"),
             24 => Some("CPB_PROTOCOLS_STATUS_CORE_BUSY"),
             25 => Some("CPB_PROTOCOLS_STATUS_CORE_REFUSED"),
+            26 => Some("CPB_PROTOCOLS_STATUS_SUITE_NOT_BUILT"),
+            27 => Some("CPB_PROTOCOLS_STATUS_NOT_HOST"),
             _ => None,
         }
     }
@@ -617,9 +628,19 @@ impl cpb_protocols_log_cause {
     pub const CPB_PROTOCOLS_LOG_NO_ROOM_FOR_MESSAGE: Self = Self(26);
     pub const CPB_PROTOCOLS_LOG_NOT_SENT: Self = Self(27);
     pub const CPB_PROTOCOLS_LOG_TRANSFER_NOT_FORGOTTEN: Self = Self(28);
+    pub const CPB_PROTOCOLS_LOG_OPERATION_NOT_SUPPORTED: Self = Self(29);
+    pub const CPB_PROTOCOLS_LOG_MALFORMED_APPLICATION_DATA: Self = Self(30);
+    pub const CPB_PROTOCOLS_LOG_NOT_HOST: Self = Self(31);
+    pub const CPB_PROTOCOLS_LOG_MEMBERSHIP_NOT_ALLOWED: Self = Self(32);
+    pub const CPB_PROTOCOLS_LOG_CODE_UNDECIDED: Self = Self(33);
+    pub const CPB_PROTOCOLS_LOG_CODE_OPEN_ALREADY: Self = Self(34);
+    pub const CPB_PROTOCOLS_LOG_NO_ROOM_FOR_CODE: Self = Self(35);
+    pub const CPB_PROTOCOLS_LOG_CODE_NOT_OPENED: Self = Self(36);
+    pub const CPB_PROTOCOLS_LOG_RECORD_NOT_STORED: Self = Self(37);
+    pub const CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED: Self = Self(38);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 28] = [
+    pub const ALL: [Self; 38] = [
         Self::CPB_PROTOCOLS_LOG_UNREADABLE_MESSAGE,
         Self::CPB_PROTOCOLS_LOG_UNREADABLE_REQUEST,
         Self::CPB_PROTOCOLS_LOG_PROTOCOL_NOT_TAKEN,
@@ -648,6 +669,16 @@ impl cpb_protocols_log_cause {
         Self::CPB_PROTOCOLS_LOG_NO_ROOM_FOR_MESSAGE,
         Self::CPB_PROTOCOLS_LOG_NOT_SENT,
         Self::CPB_PROTOCOLS_LOG_TRANSFER_NOT_FORGOTTEN,
+        Self::CPB_PROTOCOLS_LOG_OPERATION_NOT_SUPPORTED,
+        Self::CPB_PROTOCOLS_LOG_MALFORMED_APPLICATION_DATA,
+        Self::CPB_PROTOCOLS_LOG_NOT_HOST,
+        Self::CPB_PROTOCOLS_LOG_MEMBERSHIP_NOT_ALLOWED,
+        Self::CPB_PROTOCOLS_LOG_CODE_UNDECIDED,
+        Self::CPB_PROTOCOLS_LOG_CODE_OPEN_ALREADY,
+        Self::CPB_PROTOCOLS_LOG_NO_ROOM_FOR_CODE,
+        Self::CPB_PROTOCOLS_LOG_CODE_NOT_OPENED,
+        Self::CPB_PROTOCOLS_LOG_RECORD_NOT_STORED,
+        Self::CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED,
     ];
 
     /// The name of the value in the header, or None for a value the header does not have.
@@ -682,6 +713,16 @@ impl cpb_protocols_log_cause {
             26 => Some("CPB_PROTOCOLS_LOG_NO_ROOM_FOR_MESSAGE"),
             27 => Some("CPB_PROTOCOLS_LOG_NOT_SENT"),
             28 => Some("CPB_PROTOCOLS_LOG_TRANSFER_NOT_FORGOTTEN"),
+            29 => Some("CPB_PROTOCOLS_LOG_OPERATION_NOT_SUPPORTED"),
+            30 => Some("CPB_PROTOCOLS_LOG_MALFORMED_APPLICATION_DATA"),
+            31 => Some("CPB_PROTOCOLS_LOG_NOT_HOST"),
+            32 => Some("CPB_PROTOCOLS_LOG_MEMBERSHIP_NOT_ALLOWED"),
+            33 => Some("CPB_PROTOCOLS_LOG_CODE_UNDECIDED"),
+            34 => Some("CPB_PROTOCOLS_LOG_CODE_OPEN_ALREADY"),
+            35 => Some("CPB_PROTOCOLS_LOG_NO_ROOM_FOR_CODE"),
+            36 => Some("CPB_PROTOCOLS_LOG_CODE_NOT_OPENED"),
+            37 => Some("CPB_PROTOCOLS_LOG_RECORD_NOT_STORED"),
+            38 => Some("CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED"),
             _ => None,
         }
     }
@@ -696,12 +737,385 @@ impl core::fmt::Debug for cpb_protocols_log_cause {
     }
 }
 
+/// `cpb_object_transfer_error` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_object_transfer_error(pub u32);
+
+impl cpb_object_transfer_error {
+    pub const CPB_OBJECT_TRANSFER_ERROR_OBJECT_NOT_AVAILABLE: Self = Self(32769);
+    pub const CPB_OBJECT_TRANSFER_ERROR_RANGE_NOT_SATISFIABLE: Self = Self(32770);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] =
+        [Self::CPB_OBJECT_TRANSFER_ERROR_OBJECT_NOT_AVAILABLE, Self::CPB_OBJECT_TRANSFER_ERROR_RANGE_NOT_SATISFIABLE];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            32769 => Some("CPB_OBJECT_TRANSFER_ERROR_OBJECT_NOT_AVAILABLE"),
+            32770 => Some("CPB_OBJECT_TRANSFER_ERROR_RANGE_NOT_SATISFIABLE"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_object_transfer_error {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_object_transfer_error({})", self.0),
+        }
+    }
+}
+
+/// `cpb_object_operation` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_object_operation(pub u32);
+
+impl cpb_object_operation {
+    pub const CPB_OBJECT_OPERATION_OFFER: Self = Self(1);
+    pub const CPB_OBJECT_OPERATION_READ: Self = Self(2);
+    pub const CPB_OBJECT_OPERATION_RESULT: Self = Self(3);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 3] =
+        [Self::CPB_OBJECT_OPERATION_OFFER, Self::CPB_OBJECT_OPERATION_READ, Self::CPB_OBJECT_OPERATION_RESULT];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_OBJECT_OPERATION_OFFER"),
+            2 => Some("CPB_OBJECT_OPERATION_READ"),
+            3 => Some("CPB_OBJECT_OPERATION_RESULT"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_object_operation {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_object_operation({})", self.0),
+        }
+    }
+}
+
+/// `cpb_object_offer_answer` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_object_offer_answer(pub u32);
+
+impl cpb_object_offer_answer {
+    pub const CPB_OBJECT_OFFER_NOTED: Self = Self(1);
+    pub const CPB_OBJECT_OFFER_STORED_ALREADY: Self = Self(2);
+    pub const CPB_OBJECT_OFFER_DECLINED: Self = Self(3);
+    pub const CPB_OBJECT_OFFER_TOO_LONG: Self = Self(4);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 4] = [
+        Self::CPB_OBJECT_OFFER_NOTED,
+        Self::CPB_OBJECT_OFFER_STORED_ALREADY,
+        Self::CPB_OBJECT_OFFER_DECLINED,
+        Self::CPB_OBJECT_OFFER_TOO_LONG,
+    ];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_OBJECT_OFFER_NOTED"),
+            2 => Some("CPB_OBJECT_OFFER_STORED_ALREADY"),
+            3 => Some("CPB_OBJECT_OFFER_DECLINED"),
+            4 => Some("CPB_OBJECT_OFFER_TOO_LONG"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_object_offer_answer {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_object_offer_answer({})", self.0),
+        }
+    }
+}
+
+/// `cpb_object_result` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_object_result(pub u32);
+
+impl cpb_object_result {
+    pub const CPB_OBJECT_RESULT_STORED: Self = Self(1);
+    pub const CPB_OBJECT_RESULT_MISMATCH: Self = Self(2);
+    pub const CPB_OBJECT_RESULT_ABANDONED: Self = Self(3);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 3] =
+        [Self::CPB_OBJECT_RESULT_STORED, Self::CPB_OBJECT_RESULT_MISMATCH, Self::CPB_OBJECT_RESULT_ABANDONED];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_OBJECT_RESULT_STORED"),
+            2 => Some("CPB_OBJECT_RESULT_MISMATCH"),
+            3 => Some("CPB_OBJECT_RESULT_ABANDONED"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_object_result {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_object_result({})", self.0),
+        }
+    }
+}
+
+/// `cpb_object_reading_step_kind` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_object_reading_step_kind(pub u32);
+
+impl cpb_object_reading_step_kind {
+    pub const CPB_OBJECT_READING_OTHER_EXCHANGE: Self = Self(1);
+    pub const CPB_OBJECT_READING_PART: Self = Self(2);
+    pub const CPB_OBJECT_READING_WHOLE: Self = Self(3);
+    pub const CPB_OBJECT_READING_MISMATCH: Self = Self(4);
+    pub const CPB_OBJECT_READING_TOO_LONG: Self = Self(5);
+    pub const CPB_OBJECT_READING_REFUSED: Self = Self(6);
+    pub const CPB_OBJECT_READING_NOT_UNDERSTOOD: Self = Self(7);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 7] = [
+        Self::CPB_OBJECT_READING_OTHER_EXCHANGE,
+        Self::CPB_OBJECT_READING_PART,
+        Self::CPB_OBJECT_READING_WHOLE,
+        Self::CPB_OBJECT_READING_MISMATCH,
+        Self::CPB_OBJECT_READING_TOO_LONG,
+        Self::CPB_OBJECT_READING_REFUSED,
+        Self::CPB_OBJECT_READING_NOT_UNDERSTOOD,
+    ];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_OBJECT_READING_OTHER_EXCHANGE"),
+            2 => Some("CPB_OBJECT_READING_PART"),
+            3 => Some("CPB_OBJECT_READING_WHOLE"),
+            4 => Some("CPB_OBJECT_READING_MISMATCH"),
+            5 => Some("CPB_OBJECT_READING_TOO_LONG"),
+            6 => Some("CPB_OBJECT_READING_REFUSED"),
+            7 => Some("CPB_OBJECT_READING_NOT_UNDERSTOOD"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_object_reading_step_kind {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_object_reading_step_kind({})", self.0),
+        }
+    }
+}
+
+/// `cpb_application_data_state` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_application_data_state(pub u32);
+
+impl cpb_application_data_state {
+    pub const CPB_APPLICATION_DATA_NONE: Self = Self(1);
+    pub const CPB_APPLICATION_DATA_NOT_RECEIVED: Self = Self(2);
+    pub const CPB_APPLICATION_DATA_RECEIVED: Self = Self(3);
+    pub const CPB_APPLICATION_DATA_MALFORMED: Self = Self(4);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 4] = [
+        Self::CPB_APPLICATION_DATA_NONE,
+        Self::CPB_APPLICATION_DATA_NOT_RECEIVED,
+        Self::CPB_APPLICATION_DATA_RECEIVED,
+        Self::CPB_APPLICATION_DATA_MALFORMED,
+    ];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_APPLICATION_DATA_NONE"),
+            2 => Some("CPB_APPLICATION_DATA_NOT_RECEIVED"),
+            3 => Some("CPB_APPLICATION_DATA_RECEIVED"),
+            4 => Some("CPB_APPLICATION_DATA_MALFORMED"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_application_data_state {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_application_data_state({})", self.0),
+        }
+    }
+}
+
+/// `cpb_code_state` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_code_state(pub u32);
+
+impl cpb_code_state {
+    pub const CPB_CODE_STATE_OPEN: Self = Self(1);
+    pub const CPB_CODE_STATE_AWAITING_DECISION: Self = Self(2);
+    pub const CPB_CODE_STATE_ADMITTED: Self = Self(3);
+    pub const CPB_CODE_STATE_REFUSED: Self = Self(4);
+    pub const CPB_CODE_STATE_EXPIRED: Self = Self(5);
+    pub const CPB_CODE_STATE_CHECKS_FAILED: Self = Self(6);
+    pub const CPB_CODE_STATE_REVOKED: Self = Self(7);
+    pub const CPB_CODE_STATE_UNKNOWN: Self = Self(8);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 8] = [
+        Self::CPB_CODE_STATE_OPEN,
+        Self::CPB_CODE_STATE_AWAITING_DECISION,
+        Self::CPB_CODE_STATE_ADMITTED,
+        Self::CPB_CODE_STATE_REFUSED,
+        Self::CPB_CODE_STATE_EXPIRED,
+        Self::CPB_CODE_STATE_CHECKS_FAILED,
+        Self::CPB_CODE_STATE_REVOKED,
+        Self::CPB_CODE_STATE_UNKNOWN,
+    ];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_CODE_STATE_OPEN"),
+            2 => Some("CPB_CODE_STATE_AWAITING_DECISION"),
+            3 => Some("CPB_CODE_STATE_ADMITTED"),
+            4 => Some("CPB_CODE_STATE_REFUSED"),
+            5 => Some("CPB_CODE_STATE_EXPIRED"),
+            6 => Some("CPB_CODE_STATE_CHECKS_FAILED"),
+            7 => Some("CPB_CODE_STATE_REVOKED"),
+            8 => Some("CPB_CODE_STATE_UNKNOWN"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_code_state {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_code_state({})", self.0),
+        }
+    }
+}
+
+/// `cpb_code_means` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_code_means(pub u32);
+
+impl cpb_code_means {
+    pub const CPB_CODE_MEANS_CONVEYED: Self = Self(1);
+    pub const CPB_CODE_MEANS_OBTAINED: Self = Self(2);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] = [Self::CPB_CODE_MEANS_CONVEYED, Self::CPB_CODE_MEANS_OBTAINED];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_CODE_MEANS_CONVEYED"),
+            2 => Some("CPB_CODE_MEANS_OBTAINED"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_code_means {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_code_means({})", self.0),
+        }
+    }
+}
+
+/// `cpb_membership_notice_kind` of the header: a 32-bit number with named values.
+#[repr(transparent)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub struct cpb_membership_notice_kind(pub u32);
+
+impl cpb_membership_notice_kind {
+    pub const CPB_MEMBERSHIP_NOTICE_LEAVING: Self = Self(1);
+    pub const CPB_MEMBERSHIP_NOTICE_STILL_HERE: Self = Self(2);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] = [Self::CPB_MEMBERSHIP_NOTICE_LEAVING, Self::CPB_MEMBERSHIP_NOTICE_STILL_HERE];
+
+    /// The name of the value in the header, or None for a value the header does not have.
+    #[must_use]
+    pub const fn name(self) -> Option<&'static str> {
+        match self.0 {
+            1 => Some("CPB_MEMBERSHIP_NOTICE_LEAVING"),
+            2 => Some("CPB_MEMBERSHIP_NOTICE_STILL_HERE"),
+            _ => None,
+        }
+    }
+}
+
+impl core::fmt::Debug for cpb_membership_notice_kind {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self.name() {
+            Some(name) => formatter.write_str(name),
+            None => write!(formatter, "cpb_membership_notice_kind({})", self.0),
+        }
+    }
+}
+
 // ------------------------------------------------------------------ objects
 
 /// `cpb_protocols` of the header: an object the application never looks into.
 #[repr(C)]
 #[derive(Debug)]
 pub struct cpb_protocols {
+    _private: [u8; 0],
+}
+
+/// `cpb_object_hasher` of the header: an object the application never looks into.
+#[repr(C)]
+#[derive(Debug)]
+pub struct cpb_object_hasher {
+    _private: [u8; 0],
+}
+
+/// `cpb_object_reading` of the header: an object the application never looks into.
+#[repr(C)]
+#[derive(Debug)]
+pub struct cpb_object_reading {
+    _private: [u8; 0],
+}
+
+/// `cpb_membership_host` of the header: an object the application never looks into.
+#[repr(C)]
+#[derive(Debug)]
+pub struct cpb_membership_host {
     _private: [u8; 0],
 }
 
@@ -991,6 +1405,191 @@ impl Default for cpb_protocols_log_record {
     }
 }
 
+/// `cpb_object_hash` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_object_hash {
+    pub length: u8,
+    pub bytes: [u8; CPB_MAX_HASH_LENGTH as usize],
+}
+
+impl Default for cpb_object_hash {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_object_offer` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_object_offer {
+    pub struct_size: u32,
+    pub object: cpb_object_hash,
+    pub object_length: u64,
+    pub name: *const core::ffi::c_char,
+    pub media_type: *const core::ffi::c_char,
+}
+
+impl Default for cpb_object_offer {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_object_request` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_object_request {
+    pub struct_size: u32,
+    pub operation: cpb_object_operation,
+    pub object: cpb_object_hash,
+    pub object_length: u64,
+    pub name: cpb_bytes,
+    pub media_type: cpb_bytes,
+    pub offset: u64,
+    pub longest_data: usize,
+    pub result: cpb_object_result,
+}
+
+impl Default for cpb_object_request {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_object_reading_state` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_object_reading_state {
+    pub struct_size: u32,
+    pub object: cpb_object_hash,
+    pub object_length_known: bool,
+    pub object_length: u64,
+    pub offset: u64,
+}
+
+impl Default for cpb_object_reading_state {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_object_reading_step` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_object_reading_step {
+    pub struct_size: u32,
+    pub kind: cpb_object_reading_step_kind,
+    pub offset: u64,
+    pub data: cpb_bytes,
+    pub object_length: u64,
+    pub error_code: u16,
+}
+
+impl Default for cpb_object_reading_step {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_application_data` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_application_data {
+    pub struct_size: u32,
+    pub salt: [u8; CPB_APPLICATION_DATA_SALT_LENGTH as usize],
+    pub entries: cpb_bytes,
+    pub entry_count: u32,
+}
+
+impl Default for cpb_application_data {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_application_data_entry` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_application_data_entry {
+    pub struct_size: u32,
+    pub name: cpb_bytes,
+    pub value: cpb_bytes,
+}
+
+impl Default for cpb_application_data_entry {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_membership_host_config` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_membership_host_config {
+    pub struct_size: u32,
+    pub max_members: u32,
+    pub max_admission_requests: u32,
+    pub code_seconds: u32,
+    pub suspend_leaving_members: bool,
+}
+
+impl Default for cpb_membership_host_config {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_code_origin` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_code_origin {
+    pub struct_size: u32,
+    pub member: cpb_key_reference,
+    pub means: cpb_code_means,
+}
+
+impl Default for cpb_code_origin {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
+/// `cpb_membership_notice` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_membership_notice {
+    pub struct_size: u32,
+    pub kind: cpb_membership_notice_kind,
+    pub member: cpb_key_reference,
+}
+
+impl Default for cpb_membership_notice {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
 /// `cpb_protocols_event_detail` of the header.
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1243,4 +1842,270 @@ unsafe extern "C" {
         sender: *const cpb_key_reference,
         transfer_number: u32,
     ) -> cpb_protocols_status;
+    pub fn cpb_object_hasher_size() -> usize;
+    pub fn cpb_object_hasher_init(
+        hasher: *mut *mut cpb_object_hasher,
+        memory: *mut core::ffi::c_void,
+        memory_size: usize,
+        cipher_suite: cpb_cipher_suite,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_hasher_update(
+        hasher: *mut cpb_object_hasher,
+        content: *const u8,
+        length: usize,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_hasher_finish(
+        hasher: *mut cpb_object_hasher,
+        object: *mut cpb_object_hash,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_define_object_transfer(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        answers: bool,
+        longest_response: u32,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_object_offer(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        recipient: *const cpb_key_reference,
+        offer: *const cpb_object_offer,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_read_object_offer_answer(
+        body: *const u8,
+        length: usize,
+        answer: *mut cpb_object_offer_answer,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_read_object_request(
+        protocols: *const cpb_protocols,
+        request: u64,
+        object_request: *mut cpb_object_request,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_answer_object_offer(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        request: u64,
+        answer: cpb_object_offer_answer,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_object_range(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        request: u64,
+        object_length: u64,
+        data: *const u8,
+        length: usize,
+        sent: *mut usize,
+        taken: *mut bool,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_take_object_result(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        request: u64,
+        object: *mut cpb_object_hash,
+        result: *mut cpb_object_result,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_object_result(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        source: *const cpb_key_reference,
+        object: *const cpb_object_hash,
+        result: cpb_object_result,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_range_length(data_packets: u32) -> u32;
+    pub fn cpb_object_reading_size() -> usize;
+    pub fn cpb_object_reading_init(
+        reading: *mut *mut cpb_object_reading,
+        memory: *mut core::ffi::c_void,
+        memory_size: usize,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        object: *const cpb_object_hash,
+        greatest_length: u64,
+        object_length: *const u64,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_reading_init_application_data(
+        reading: *mut *mut cpb_object_reading,
+        memory: *mut core::ffi::c_void,
+        memory_size: usize,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_reading_get_state(
+        reading: *const cpb_object_reading,
+        state: *mut cpb_object_reading_state,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_reading_take_stored(
+        reading: *mut cpb_object_reading,
+        data: *const u8,
+        length: usize,
+        step: *mut cpb_object_reading_step,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_reading_ask(
+        reading: *mut cpb_object_reading,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        source: *const cpb_key_reference,
+        length: u32,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_reading_take(
+        reading: *mut cpb_object_reading,
+        event: *const cpb_protocols_event,
+        step: *mut cpb_object_reading_step,
+    ) -> cpb_protocols_status;
+    pub fn cpb_object_reading_wipe(reading: *mut cpb_object_reading) -> cpb_protocols_status;
+    pub fn cpb_read_application_data(
+        bytes: *const u8,
+        length: usize,
+        data: *mut cpb_application_data,
+    ) -> cpb_protocols_status;
+    pub fn cpb_get_application_data_entry(
+        data: *const cpb_application_data,
+        position: u32,
+        entry: *mut cpb_application_data_entry,
+    ) -> cpb_protocols_status;
+    pub fn cpb_find_application_data_entry(
+        data: *const cpb_application_data,
+        name: *const core::ffi::c_char,
+        entry: *mut cpb_application_data_entry,
+    ) -> cpb_protocols_status;
+    pub fn cpb_change_application_data(
+        earlier: *const u8,
+        earlier_length: usize,
+        name: *const core::ffi::c_char,
+        value: *const cpb_bytes,
+        salt: *const u8,
+        buffer: *mut u8,
+        capacity: usize,
+        length: *mut usize,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_get_application_data_state(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        held: *const u8,
+        length: usize,
+        state: *mut cpb_application_data_state,
+        data: *mut cpb_application_data,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_define_membership_request(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        longest_response: u32,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_device_code(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        device_code: *const u8,
+        length: usize,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_short_code(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        digits: *const core::ffi::c_char,
+        length: usize,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_request_code(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_request_code_state(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        code_exchange: *const cpb_exchange_id,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_read_code_state(body: *const u8, length: usize, state: *mut cpb_code_state) -> cpb_protocols_status;
+    pub fn cpb_protocols_send_leave(
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        host: *const cpb_key_reference,
+        exchange: *mut cpb_exchange_id,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_size(max_members: u32) -> usize;
+    pub fn cpb_membership_host_init(
+        host: *mut *mut cpb_membership_host,
+        memory: *mut core::ffi::c_void,
+        memory_size: usize,
+        config: *const cpb_membership_host_config,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_load_record(
+        host: *mut cpb_membership_host,
+        member: *const cpb_key_reference,
+        record: *const u8,
+        length: usize,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_allow(
+        host: *mut cpb_membership_host,
+        member: *const cpb_key_reference,
+        may_convey: bool,
+        may_obtain: bool,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_handle_event(
+        host: *mut cpb_membership_host,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        event: *const cpb_event,
+        taken: *mut bool,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_take_request(
+        host: *mut cpb_membership_host,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        request: u64,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_poll_record(
+        host: *mut cpb_membership_host,
+        member: *mut cpb_key_reference,
+        record: *mut u8,
+        capacity: usize,
+        length: *mut usize,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_record_stored(
+        host: *mut cpb_membership_host,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        member: *const cpb_key_reference,
+        stored: bool,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_get_origin(
+        host: *const cpb_membership_host,
+        code_number: *const u8,
+        length: usize,
+        origin: *mut cpb_code_origin,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_poll_notice(
+        host: *mut cpb_membership_host,
+        notice: *mut cpb_membership_notice,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_keep_member(
+        host: *mut cpb_membership_host,
+        protocols: *mut cpb_protocols,
+        core: *mut cpb_core,
+        now: u64,
+        member: *const cpb_key_reference,
+    ) -> cpb_protocols_status;
+    pub fn cpb_membership_host_wipe(host: *mut cpb_membership_host) -> cpb_protocols_status;
 }

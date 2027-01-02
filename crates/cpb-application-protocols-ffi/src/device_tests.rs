@@ -20,6 +20,7 @@ use cpb_ffi::peer_api::cpb_core_receive;
 use cpb_ffi::session_api::{Transmit, cpb_core_poll_transmit};
 
 use crate::ProtocolsStatus;
+use crate::membership_api::{MembershipHostHandle, cpb_membership_host_handle_event};
 use crate::memory::ProtocolsHandle;
 use crate::setup_api::*;
 use crate::standard_api::*;
@@ -71,7 +72,7 @@ pub(crate) const WRITE: u8 = 2;
 /// The packets of the longest response a device takes.
 pub(crate) const RESPONSE_PACKETS: u32 = 3;
 
-const CORE_LIMITS: CoreLimits = CoreLimits {
+pub(crate) const CORE_LIMITS: CoreLimits = CoreLimits {
     max_peers: 4,
     max_open_transfers: MAX_OPEN_TRANSFERS,
     max_queued_packets: 2,
@@ -174,7 +175,7 @@ pub(crate) fn ok(value: u32) {
 }
 
 #[track_caller]
-fn core_ok(value: u32) {
+pub(crate) fn core_ok(value: u32) {
     assert_eq!(Status::from_value(value), Some(Status::Ok));
 }
 
@@ -227,8 +228,12 @@ pub(crate) struct Device {
     definitions: Vec<*mut DefinitionFields>,
     pub(crate) core: *mut CoreHandle,
     pub(crate) protocols: *mut ProtocolsHandle,
+    /// The host of Membership Request, which then takes the events of the core; null if there is none.
+    pub(crate) host: *mut MembershipHostHandle,
     pub(crate) reference: KeyReferenceFields,
     address: TransportAddressFields,
+    /// Whether the application also gives each event to `cpb_protocols_handle_event`, before and after the host.
+    pub(crate) gives_events_to_both: bool,
     /// The kinds of the events of the core that are for the application.
     pub(crate) for_application: Vec<u32>,
 }
@@ -345,12 +350,44 @@ pub(crate) fn new_protocols(core: *mut CoreHandle) -> (Memory, *mut ProtocolsHan
     }
 }
 
+fn address_of(device: usize) -> TransportAddressFields {
+    let mut address = TransportAddressFields { length: ADDRESS_LENGTH, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
+    address.bytes[0] = u8::try_from(device).unwrap();
+    address
+}
+
 impl Device {
+    /// A device outside the group, with a device key.
+    fn outside_the_group(device: usize) -> Self {
+        let (core_memory, core) = new_core(device);
+        let (protocols_memory, protocols) = new_protocols(core);
+        let suite = u32::from(CipherSuite::P256ChaCha20Poly1305Sha256.value());
+        // SAFETY: the core is live.
+        unsafe {
+            // The record of the random seed is written before a key is made of it.
+            assert_eq!(cpb_core_generate_device_key(core, suite), Status::SeedNotStored.value());
+            store_all(core);
+            core_ok(cpb_core_generate_device_key(core, suite));
+        }
+        store_all(core);
+        Self {
+            _core_memory: core_memory,
+            _protocols_memory: protocols_memory,
+            definitions: Vec::new(),
+            core,
+            protocols,
+            host: null_mut(),
+            gives_events_to_both: false,
+            reference: state_of(core).device,
+            address: address_of(device),
+            for_application: Vec::new(),
+        }
+    }
+
     fn start(device: usize) -> Self {
         let (core_memory, core) = new_core(device);
         let (protocols_memory, protocols) = new_protocols(core);
-        let mut address = TransportAddressFields { length: ADDRESS_LENGTH, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
-        address.bytes[0] = u8::try_from(device).unwrap();
+        let address = address_of(device);
         let mut rest = GROUP;
         while !rest.is_empty() {
             let (header, after) = rest.split_at(ENTRY_HEADER);
@@ -391,6 +428,8 @@ impl Device {
             definitions: kept,
             core,
             protocols,
+            host: null_mut(),
+            gives_events_to_both: false,
             reference: state_of(core).device,
             address,
             for_application: Vec::new(),
@@ -410,7 +449,20 @@ impl Device {
                     return;
                 }
                 core_ok(polled);
-                ok(cpb_protocols_handle_event(self.protocols, self.core, now, &raw const event, &raw mut taken));
+                let (given, place) = (&raw const event, &raw mut taken);
+                let give_it_again = || {
+                    if self.gives_events_to_both {
+                        let mut is_taken = false;
+                        ok(cpb_protocols_handle_event(self.protocols, self.core, now, given, &raw mut is_taken));
+                    }
+                };
+                give_it_again();
+                ok(if self.host.is_null() {
+                    cpb_protocols_handle_event(self.protocols, self.core, now, given, place)
+                } else {
+                    cpb_membership_host_handle_event(self.host, self.protocols, self.core, now, given, place)
+                });
+                give_it_again();
             }
             if !taken {
                 self.for_application.push(event.kind);
@@ -419,7 +471,7 @@ impl Device {
     }
 
     /// The next event of the protocols, if there is one.
-    fn poll(&self) -> Option<ProtocolsEventFields> {
+    pub(crate) fn poll(&self) -> Option<ProtocolsEventFields> {
         // SAFETY: the handle is live, and the structure is the one to fill.
         polled(|event| unsafe { cpb_protocols_poll_event(self.protocols, event) })
     }
@@ -458,6 +510,13 @@ impl Network {
         network
     }
 
+    /// Adds a device outside the group; its place among the devices.
+    pub(crate) fn add_new_device(&mut self) -> usize {
+        let place = self.devices.len();
+        self.devices.push(Device::outside_the_group(place));
+        place
+    }
+
     /// Leaves out the log records and the events for the application that nobody looked at.
     pub(crate) fn forget_what_was_told(&mut self) {
         for device in &mut self.devices {
@@ -490,7 +549,7 @@ impl Network {
         let message = bytes_of(transmit.part);
         let address = self.devices[from].address;
         let destination = transmit.destination;
-        for to in (0..DEVICES).filter(|to| *to != from) {
+        for to in (0..self.devices.len()).filter(|to| *to != from) {
             let receiver = &self.devices[to];
             let reaches = match destination.kind {
                 DESTINATION_ALL_DEVICES => true,
@@ -522,7 +581,7 @@ impl Network {
     pub(crate) fn run(&mut self) {
         for _ in 0..MANY_ROUNDS {
             let mut moved = false;
-            for device in 0..DEVICES {
+            for device in 0..self.devices.len() {
                 let now = self.now;
                 self.devices[device].take_events(now);
                 while self.carry(device) {

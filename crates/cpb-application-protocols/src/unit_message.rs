@@ -27,7 +27,7 @@ fn the_echo_messages_of_appendix_a() {
     let data = hex("cafe");
     let header = RequestHeader { exchange: exchange(42), responder_boot_count: RESPONDER, max_response_length: 1 };
     assert_eq!((request.len(), response.len()), (19, 11));
-    assert_eq!(written(|buffer| write_request(buffer, &header, &data)), request);
+    assert_eq!(written(|buffer| write_request(buffer, &header, [&data, &[]])), request);
     assert_eq!(read_first_packet(&request), Some(FirstPacket::Request { header, body: &data }));
     assert_eq!(written(|buffer| write_response(buffer, exchange(42), &data)), response);
     assert_eq!(read_first_packet(&response), Some(FirstPacket::Response { exchange: exchange(42), body: &data }));
@@ -105,9 +105,9 @@ fn nothing_is_written_past_the_end_of_a_buffer() {
     let header = RequestHeader { exchange: exchange(1), responder_boot_count: 1, max_response_length: 1 };
     let mut buffer = [0; REQUEST_HEADER_LENGTH + 1];
     for length in 0..buffer.len() {
-        assert_eq!(write_request(&mut buffer[..length], &header, &[0]), None);
+        assert_eq!(write_request(&mut buffer[..length], &header, [&[0], &[]]), None);
     }
-    assert_eq!(write_request(&mut buffer, &header, &[0]), Some(REQUEST_HEADER_LENGTH + 1));
+    assert_eq!(write_request(&mut buffer, &header, [&[0], &[]]), Some(REQUEST_HEADER_LENGTH + 1));
 }
 
 #[test]

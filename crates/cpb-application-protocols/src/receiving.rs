@@ -16,6 +16,7 @@ use crate::log::LogCause;
 use crate::logical_device::LogicalDevice;
 use crate::message::{EXCHANGE_HEADER_LENGTH, Execution, FirstPacket, offset_of, read_first_packet};
 use crate::message::{ErrorCode, REQUEST_HEADER_LENGTH};
+use crate::object_transfer::{self, OBJECT_TRANSFER};
 use crate::refusal::Cause;
 use crate::slots::{BodyPlace, Decision, Exchange, Incoming, IncomingStage, OutgoingStage};
 use crate::transfers::{IncomingTransfer, TransferName, find_open, insert};
@@ -88,7 +89,7 @@ impl ApplicationProtocols<'_> {
             }
         };
         cpb::device::erase(&mut packet);
-        self.advance(device, now);
+        self.go_on(device, now);
         handled
     }
 
@@ -597,6 +598,8 @@ impl ApplicationProtocols<'_> {
                 // (`application-protocols.md` 3.9).
                 execution: if code == ErrorCode::OUTCOME_UNKNOWN && copies == 1 && !resumed {
                     Execution::NotExecuted
+                } else if protocol == OBJECT_TRANSFER {
+                    object_transfer::execution(code)
                 } else {
                     code.execution()
                 },

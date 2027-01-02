@@ -13,7 +13,7 @@ use crate::limits::free_place;
 use crate::log::{LogCause, LogRecord};
 use crate::logical_device::{LogicalDevice, PeerDevice};
 use crate::message::{ExchangeId, packets_of, write_notification};
-use crate::protocols::is_standard;
+use crate::protocols::has_own_functions;
 use crate::refusal::{Cause, Refusal};
 use crate::slots::{Exchange, Given, OpenTransfer, Outgoing, OutgoingStage, give_packets};
 use crate::transfers::{TransferName, next_to_forget};
@@ -44,7 +44,16 @@ impl ApplicationProtocols<'_> {
     /// transfers to forget. [`Self::handle_event`] and every call that sends do this too; a call on
     /// its own is needed only after the logical device had no room and then sent packets without
     /// reporting an event.
+    ///
+    /// An offer of Object Transfer that the application has polled and not answered by now is declined
+    /// ([`Self::answer_object_offer`]).
     pub fn advance<D: LogicalDevice>(&mut self, device: &mut D, now: u64) {
+        self.decline_unanswered_offers(now);
+        self.go_on(device, now);
+    }
+
+    /// What [`Self::advance`] does, for every call that gives the logical device something.
+    pub(crate) fn go_on<D: LogicalDevice>(&mut self, device: &mut D, now: u64) {
         self.follow(now, &device.state());
         self.go_on_with_requests(device, now);
         self.go_on_with_messages(device, now);
@@ -283,7 +292,7 @@ impl ApplicationProtocols<'_> {
         protocol: u16,
         body: &[u8],
     ) -> Result<ExchangeId, Refusal> {
-        if is_standard(protocol) {
+        if has_own_functions(protocol) {
             return Err(Refusal::UnknownProtocol);
         }
         let length = crate::EXCHANGE_HEADER_LENGTH.saturating_add(body.len());
@@ -331,7 +340,7 @@ impl ApplicationProtocols<'_> {
             },
         );
         self.last_exchange = Some(exchange);
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(exchange)
     }
 
@@ -360,7 +369,7 @@ impl ApplicationProtocols<'_> {
         }
         Self::check_receiver(device, &receiver)?;
         self.set_stage(slot, OutgoingStage::Waiting);
-        self.advance(device, now);
+        self.go_on(device, now);
         Ok(())
     }
 }

@@ -3,9 +3,11 @@
 
 //! The values of the interface against the header.
 
+use cpb::device::bootstrap_codes::CodeCloseReason;
 use cpb::device::transfers::{Direction, EndReason};
 use cpb_application_protocols::{
-    Cause, ErrorCode, Execution, LogCause, Notifications, Refusal, RequestMode, TransferReceipt,
+    Cause, CodeMeans, CodeState, ErrorCode, Execution, LogCause, Notifications, ObjectResult, OfferAnswer, Refusal,
+    RequestMode, TransferReceipt,
 };
 
 use super::*;
@@ -125,7 +127,7 @@ fn log_causes_are_those_of_the_header() {
         let value = enumerated(&header_name("CPB_PROTOCOLS_LOG", &format!("{cause:?}")));
         assert_eq!((log_cause(cause), log_cause_of(value)), (value, Some(cause)));
     }
-    for none in [0, enumerated("CPB_PROTOCOLS_LOG_TRANSFER_NOT_FORGOTTEN") + 1, u32::MAX] {
+    for none in [0, enumerated("CPB_PROTOCOLS_LOG_SUSPENSION_NOT_CHANGED") + 1, u32::MAX] {
         assert_eq!(log_cause_of(none), None::<LogCause>);
     }
 }
@@ -153,6 +155,60 @@ fn modes_executions_and_receipts_are_those_of_the_header() {
     }
     for value in [TransferReceipt::Complete, TransferReceipt::Incomplete, TransferReceipt::Unknown] {
         assert_eq!(receipt(value), enumerated(&header_name("CPB_TRANSFER_RECEIPT", &format!("{value:?}"))));
+    }
+}
+
+#[test]
+fn values_of_object_transfer_are_those_of_the_header() {
+    use crate::application_data_api as data;
+    for (answer, name) in OfferAnswer::ALL.into_iter().zip(["NOTED", "STORED_ALREADY", "DECLINED", "TOO_LONG"]) {
+        let value = enumerated(&format!("CPB_OBJECT_OFFER_{name}"));
+        assert_eq!((u32::from(answer.value()), offer_answer_of(value)), (value, Some(answer)));
+    }
+    for (result, name) in ObjectResult::ALL.into_iter().zip(["STORED", "MISMATCH", "ABANDONED"]) {
+        let value = enumerated(&format!("CPB_OBJECT_RESULT_{name}"));
+        assert_eq!((u32::from(result.value()), object_result_of(value)), (value, Some(result)));
+    }
+    assert_eq!((offer_answer_of(0), object_result_of(0)), (None, None));
+    for (code, name) in [
+        (ErrorCode::OBJECT_NOT_AVAILABLE, "OBJECT_NOT_AVAILABLE"),
+        (ErrorCode::RANGE_NOT_SATISFIABLE, "RANGE_NOT_SATISFIABLE"),
+    ] {
+        assert_eq!(u32::from(code.value()), enumerated(&format!("CPB_OBJECT_TRANSFER_ERROR_{name}")));
+    }
+    for (value, name) in [
+        (structures::OBJECT_OPERATION_OFFER, "OBJECT_OPERATION_OFFER"),
+        (structures::OBJECT_OPERATION_READ, "OBJECT_OPERATION_READ"),
+        (structures::OBJECT_OPERATION_RESULT, "OBJECT_OPERATION_RESULT"),
+        (structures::READING_OTHER_EXCHANGE, "OBJECT_READING_OTHER_EXCHANGE"),
+        (structures::READING_PART, "OBJECT_READING_PART"),
+        (structures::READING_WHOLE, "OBJECT_READING_WHOLE"),
+        (structures::READING_MISMATCH, "OBJECT_READING_MISMATCH"),
+        (structures::READING_TOO_LONG, "OBJECT_READING_TOO_LONG"),
+        (structures::READING_REFUSED, "OBJECT_READING_REFUSED"),
+        (structures::READING_NOT_UNDERSTOOD, "OBJECT_READING_NOT_UNDERSTOOD"),
+        (data::APPLICATION_DATA_NONE, "APPLICATION_DATA_NONE"),
+        (data::APPLICATION_DATA_NOT_RECEIVED, "APPLICATION_DATA_NOT_RECEIVED"),
+        (data::APPLICATION_DATA_RECEIVED, "APPLICATION_DATA_RECEIVED"),
+        (data::APPLICATION_DATA_MALFORMED, "APPLICATION_DATA_MALFORMED"),
+    ] {
+        assert_eq!(value, enumerated(&format!("CPB_{name}")));
+    }
+}
+
+#[test]
+fn values_of_membership_request_are_those_of_the_header() {
+    let listed = names("CPB_CODE_STATE_");
+    assert_eq!(listed.len(), CodeState::ALL.len());
+    for state in CodeState::ALL {
+        let name = header_name("CPB_CODE_STATE", &format!("{state:?}"));
+        assert_eq!(u32::from(state.value()), enumerated(&name));
+    }
+    for means in [CodeMeans::Conveyed, CodeMeans::Obtained] {
+        assert_eq!(code_means(means), enumerated(&header_name("CPB_CODE_MEANS", &format!("{means:?}"))));
+    }
+    for (value, name) in [(structures::NOTICE_LEAVING, "LEAVING"), (structures::NOTICE_STILL_HERE, "STILL_HERE")] {
+        assert_eq!(value, enumerated(&format!("CPB_MEMBERSHIP_NOTICE_{name}")));
     }
 }
 
@@ -198,7 +254,11 @@ fn directions_and_end_reasons_of_the_core_are_read() {
         read += 1;
     }
     assert!(read > 0);
-    assert_eq!((direction_of(u32::MAX), end_reason_of(u32::MAX)), (None, None));
+    for reason in CodeCloseReason::ALL {
+        let value = enumerated(&header_name("CPB_CODE", &format!("{reason:?}")));
+        assert_eq!(close_reason_of(value), Some(reason));
+    }
+    assert_eq!((direction_of(u32::MAX), end_reason_of(u32::MAX), close_reason_of(u32::MAX)), (None, None, None));
 }
 
 #[test]
@@ -228,10 +288,17 @@ fn constants_are_those_of_the_header() {
     assert_eq!(protocols::MAX_DESCRIPTION_TEXT_LENGTH, length("CPB_MAX_DESCRIPTION_TEXT_LENGTH"));
     assert_eq!(protocols::MAX_OS_NAME_LENGTH, length("CPB_MAX_OS_NAME_LENGTH"));
     assert_eq!(protocols::MAX_OS_VERSION_LENGTH, length("CPB_MAX_OS_VERSION_LENGTH"));
+    assert_eq!(protocols::MAX_OBJECT_TEXT_LENGTH, length("CPB_MAX_OBJECT_TEXT_LENGTH"));
+    assert_eq!(protocols::APPLICATION_DATA_SALT_LENGTH, length("CPB_APPLICATION_DATA_SALT_LENGTH"));
+    assert_eq!(protocols::MAX_ENTRY_NAME_LENGTH, length("CPB_MAX_APPLICATION_DATA_ENTRY_NAME_LENGTH"));
+    assert_eq!(protocols::MAX_APPLICATION_DATA_LENGTH, u64::from(defined("CPB_MAX_APPLICATION_DATA_LENGTH")));
+    assert_eq!(protocols::MAX_MEMBERSHIP_RECORD_LENGTH, length("CPB_MAX_MEMBERSHIP_RECORD_LENGTH"));
     for (number, name) in [
         (protocols::ECHO, "ECHO"),
         (protocols::DEVICE_DESCRIPTION, "DEVICE_DESCRIPTION"),
         (protocols::TRANSFER_RECEIPT, "TRANSFER_RECEIPT"),
+        (protocols::OBJECT_TRANSFER, "OBJECT_TRANSFER"),
+        (protocols::MEMBERSHIP_REQUEST, "MEMBERSHIP_REQUEST"),
     ] {
         assert_eq!(u32::from(number), enumerated(&format!("CPB_APPLICATION_PROTOCOL_{name}")));
     }
@@ -246,6 +313,9 @@ fn every_function_of_the_header_is_exported() {
         include_str!("setup_api.rs"),
         include_str!("exchange_api.rs"),
         include_str!("standard_api.rs"),
+        include_str!("object_api.rs"),
+        include_str!("application_data_api.rs"),
+        include_str!("membership_api.rs"),
     ];
     let exported = |source: &'static str| {
         let lines = source.lines().filter(|line| line.contains("extern \"C\" fn cpb_"));

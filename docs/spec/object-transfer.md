@@ -243,6 +243,8 @@ struct {
 - `name` is a name to show to a person, such as that of a file. It MAY be empty.
 - `media_type` is a media type without parameters, such as "text/plain" ([RFC6838], Section 4.2). It
   is empty if the source does not state it.
+- An offer whose `name` is not UTF-8, or whose `media_type` has a byte that is not ASCII, does not
+  follow this section.
 
 | Answer | What it means |
 | --- | --- |
@@ -288,6 +290,10 @@ struct {
   learns the length with the first range, and needs no separate request for it.
 - A response whose `data` is longer than `length`, or reaches beyond `object_length`, has the
   outcome "response not understood" ([APPLICATION-PROTOCOLS], Section 3.5).
+- So has every other response that does not follow this section: one whose `object_length` is below
+  the `offset` of the request, for which the source has the error `range_not_satisfiable`, and one
+  whose `data` is empty although `offset` is below `object_length`. Such a response states nothing:
+  the recipient does not compare its `object_length` with the lengths it has (Section 5.3).
 
 ### 3.3. Result
 
@@ -317,7 +323,8 @@ struct {
 A recipient that answered an offer with `noted` SHOULD send one of these results once it knows it. A
 recipient MUST NOT send a result for an object that the source did not offer to it. A source that
 takes a result for an object it does not remember to have offered sends the empty response and does
-nothing else. A source that takes a result it does not know reads it as `abandoned`.
+nothing else. A source that takes a result it does not know reads it as `abandoned`. A response to
+`result` that has a body has the outcome "response not understood".
 
 ### 3.4. Errors
 
@@ -333,7 +340,9 @@ The protocol has no notifications.
 
 ## 4. Source
 
-The source takes the first line of the table whose condition holds for a `read`.
+The source takes the first line of the table whose condition holds for a `read`. The table is for a
+request that the source has taken as the form says ([APPLICATION-PROTOCOLS], Section 3.6): a source
+that has no room to take a request answers `busy` there, without looking at its body.
 
 | Line | Condition | Action |
 | --- | --- | --- |
@@ -451,7 +460,8 @@ zero bytes mean that there are no application data.
   ([MLS-EXTENSIONS], Section 4.6).
 - `name` consists of ASCII letters, digits, hyphens and periods, and begins with the reversed domain
   name of the designer of the application, as `private_name` does ([APPLICATION-PROTOCOLS], Section
-  5.1). An example is `com.example.lamp`.
+  5.1). An example is `com.example.lamp`. ApplicationData with a name that has any other byte is
+  malformed. A device that reads the data checks no more of a name than its bytes.
 - Entries are in increasing order of `name`, compared byte for byte, a name before every longer one
   that begins with it. ApplicationData whose entries are in another order, or that has two entries
   of one name, is malformed, as is one with bytes after `entries`.

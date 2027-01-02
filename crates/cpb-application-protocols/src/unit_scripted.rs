@@ -5,7 +5,7 @@
 //! where a real core is hard to bring there.
 
 use core::cell::Cell;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 use cpb::codec::{CipherSuite, MAX_PAYLOAD_LENGTH};
 use cpb::device::events::{Event, PayloadPlace};
@@ -44,6 +44,10 @@ pub(crate) struct HostSide {
     /// The open codes: their number on the host, and what they are.
     pub(crate) codes: Vec<(u32, Vec<u8>)>,
     pub(crate) last_code: u32,
+    /// The notes of the codes by their number.
+    pub(crate) notes: BTreeMap<u32, Vec<u8>>,
+    /// Why it keeps no note now.
+    pub(crate) note_refusal: Option<Status>,
     pub(crate) max_codes: usize,
     pub(crate) waiting: Vec<WaitingDevice>,
     pub(crate) max_waiting: u32,
@@ -58,6 +62,12 @@ pub(crate) struct HostSide {
 }
 
 impl HostSide {
+    /// The new device `device` waits for the decision, with the note of the code that it came with.
+    pub(crate) fn come(&mut self, device: KeyReference, code_id: u32) {
+        let note = self.notes.get(&code_id).and_then(|note| CodeNote::read(note));
+        self.waiting.push(WaitingDevice { device, note });
+    }
+
     fn open(&mut self, seconds: u32, code: &[u8]) -> Result<u32, CodeNotOpened> {
         self.seconds = seconds;
         if let Some(reason) = self.code_refusal.or(self.fault.map(CodeNotOpened::Other)) {
@@ -104,6 +114,12 @@ impl HostDevice for Scripted {
 
     fn enter_short_code(&mut self, _: u64, seconds: u32, digits: &[u8]) -> Result<u32, CodeNotOpened> {
         self.host.open(seconds, digits)
+    }
+
+    fn set_code_note(&mut self, code_id: u32, note: &[u8]) -> Result<(), Status> {
+        self.host.note_refusal.map_or(Ok(()), Err)?;
+        let is_open = self.host.codes.iter().any(|(open, _)| *open == code_id);
+        is_open.then(|| self.host.notes.insert(code_id, note.to_vec())).map(|_| ()).ok_or(Status::InvalidArgument)
     }
 
     fn revoke_code(&mut self, _: u64, code_id: u32) -> Result<(), Status> {

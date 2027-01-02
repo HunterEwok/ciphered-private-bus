@@ -79,7 +79,8 @@ pub enum LogCause {
     NotHost,
     /// The application of the host does not allow the membership request to the requester.
     MembershipNotAllowed,
-    /// An earlier code of the requester awaits the decision of the group owner, or is being recorded.
+    /// An earlier code of the requester awaits the decision of the group owner, or an event of the logical device
+    /// that tells how it ended is still to come.
     CodeUndecided,
     /// The code is open already: it was entered on the host, or another group member conveyed it.
     CodeOpenAlready,
@@ -87,7 +88,7 @@ pub enum LogCause {
     NoRoomForCode,
     /// The logical device did not open a bootstrapping code, for the reason of the status.
     CodeNotOpened,
-    /// The record of a group member was not stored, so the request was not carried out.
+    /// The record of a group member was not stored, so its request to leave was not carried out.
     RecordNotStored,
     /// The logical device did not suspend a device that is leaving, or did not release one that stays, for
     /// the reason of the status.

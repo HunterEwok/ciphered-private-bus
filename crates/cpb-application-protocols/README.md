@@ -170,15 +170,18 @@ application
    may;
 2. passes the events of the core that `handle_event` leaves to it to `MembershipHost::handle_event`
    too, and each request of the protocol to `take_request`;
-3. stores the records of `poll_record` and says so with `record_stored`. Only then is the request
-   answered. After a restart it gives the records back with `load_record`;
-4. shows the group owner, for each device that waits for a decision, the group member that brought it
-   (`origin_of`), and the notices of `poll_notice`: who is leaving, and who said so and is there again.
+3. stores the records of `poll_record`, which say who is leaving the group, and says so with
+   `record_stored`. Only then is the request to leave answered. After a restart it gives the records
+   back with `load_record`;
+4. shows the group owner, for each device that waits for a decision, the group member that brought it,
+   which `CodeNote::read` reads from `code_note` of the admission request, and the notices of
+   `poll_notice`: who is leaving, and who said so and is there again.
 
-- **Whom the group owner sees.** When `origin_of` knows nothing of a code, the application shows that the
-  origin is not known. It may show that a code was entered at the host only if it has itself kept the
-  number of that code. The bus gives the number of a short code only once the new device has come, so the
-  origin of such a code is lost if the host loses power between the two records.
+- **Whom the group owner sees.** The `MembershipHost` keeps a note of who brought a code with the code in
+  the core, which stores it in one record with the new device. The origin is therefore known for as long
+  as the device waits, also after a loss of power. `CodeNote::read` gives `None` for a code that no group
+  member brought: the application then shows that the origin is not known, unless it has kept a note of
+  its own with a code that it entered or issued at the host (`Core::set_code_note`).
 - **One code at a time.** A group member has one code open. Another one closes it, and the host refuses
   another one with `busy` while a device that came with the first waits for the decision.
   The host keeps no digits of a short code: if a member with an open short code conveys one that is open

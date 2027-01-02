@@ -5,18 +5,19 @@
 //! came from whom, and who is leaving the group.
 
 use cpb::codec::CipherSuite;
-use cpb::device::bootstrap_codes::CodeCloseReason;
+use cpb::device::bootstrap_codes::{CodeCloseReason, MAX_CODE_NOTE_LENGTH};
 use cpb::device::events::Event;
 use cpb::device::log::KeyReference;
 use cpb::status::Status;
 
-use crate::hash::{Hash, code_number};
+use crate::hash::code_number;
 use crate::host_device::{CodeNotOpened, HostDevice, WaitingDevice};
 use crate::limits::free_place;
 use crate::log::{LogCause, LogRecord};
-use crate::membership_record::{CodeMeans, MAX_MEMBERSHIP_RECORD_LENGTH, MembershipRecord, RecordedCode};
+use crate::membership_note::{CodeMeans, CodeNote, CodeOrigin};
+use crate::membership_record::{MAX_MEMBERSHIP_RECORD_LENGTH, MembershipRecord};
 use crate::membership_request::{
-    CodeState, HeldMembershipRequest, MEMBERSHIP_REQUEST, MembershipRequest, issued_code_length, issued_code_secret,
+    CodeState, HeldMembershipRequest, MEMBERSHIP_REQUEST, MembershipRequest, issued_code_length,
 };
 use crate::message::{EXCHANGE_HEADER_LENGTH, ErrorCode, ExchangeId, packets_of};
 use crate::refusal::Refusal;
@@ -31,15 +32,6 @@ pub struct MembershipSettings {
     /// Suspend a device that is leaving until the group owner has removed it or decided that it stays
     /// (`membership-request.md` 5.2).
     pub suspend_leaving_members: bool,
-}
-
-/// Who brought the code of a new device (`membership-request.md` 4.3).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct CodeOrigin {
-    /// The group member.
-    pub member: KeyReference,
-    /// Whether it conveyed the code to the host or obtained it there.
-    pub means: CodeMeans,
 }
 
 /// What the application shows the group owner (`membership-request.md` 5.2).
@@ -57,7 +49,7 @@ pub enum MembershipNotice {
     },
 }
 
-/// A request whose answer waits until a record is stored.
+/// A request to leave, whose answer waits until the record is stored.
 #[derive(Clone, Copy, Debug)]
 struct Waiting {
     request: RequestHandle,
@@ -65,26 +57,32 @@ struct Waiting {
     recorded: bool,
 }
 
+/// The form of an open code.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum OpenForm {
+    /// The code of a new device, with its code number.
+    OfDevice { number: KeyReference },
+    /// A short code, of which the host keeps nothing.
+    Short,
+    /// A code that the host issued.
+    Issued,
+}
+
 /// How far the current code of a group member came.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stage {
     /// It is open in the logical device under this number.
-    Open { code_id: u32 },
-    /// A new device came with it and waits for the decision.
-    Awaiting,
-    /// It was read from a record, and the logical device has not been asked yet.
-    Loaded,
+    Open { code_id: u32, form: OpenForm },
+    /// This new device came with it and waits for the decision.
+    Awaiting { new_device: KeyReference },
 }
 
-/// The one undecided code of a group member (`membership-request.md` 4.2).
+/// The one undecided code of a group member (`membership-request.md` 4.2). It is not recorded: a code that is open
+/// ends with a restart, and the logical device holds the note of one that a new device came with.
 #[derive(Clone, Copy, Debug)]
 struct CurrentCode {
     exchange: ExchangeId,
-    means: CodeMeans,
     stage: Stage,
-    /// Its code number; of a short code only once a new device came with it.
-    number: Option<KeyReference>,
-    new_device: Option<KeyReference>,
 }
 
 /// Whether the record of a group member is in nonvolatile memory.
@@ -142,8 +140,6 @@ pub struct HostedMember {
     suspended_for_leaving: bool,
     suspension: OwedSuspension,
     storing: Storing,
-    /// The request that brought the current code.
-    code_request: Option<Waiting>,
     /// The request that said that the device is leaving.
     leave_request: Option<Waiting>,
     notes: Notes,
@@ -161,18 +157,18 @@ impl HostedMember {
             suspended_for_leaving: false,
             suspension: OwedSuspension::None,
             storing: Storing::Stored,
-            code_request: None,
             leave_request: None,
             notes: Notes { leaving: false, still_here: false },
             named: Named { member: false, new_device: false },
         }
     }
 
-    /// Whether the entry can be given to another group member: at most the end of a code is forgotten.
+    /// Whether the entry can be given to another group member: at most how a code ended is forgotten. Who brought a
+    /// code that awaits the decision is in its note.
     fn is_spare(&self) -> bool {
         !self.allowed.convey
             && !self.allowed.obtain
-            && self.code.is_none()
+            && self.open_code().is_none()
             && !self.leaving
             && self.storing == Storing::Stored
             && !self.notes.still_here
@@ -180,14 +176,7 @@ impl HostedMember {
 
     /// What of it has to outlast a restart.
     fn record(&self) -> MembershipRecord {
-        MembershipRecord {
-            leaving: self.leaving,
-            suspended_for_leaving: self.suspended_for_leaving,
-            code: self.code.and_then(|code| {
-                let CurrentCode { exchange, means, number, new_device, .. } = code;
-                Some(RecordedCode { exchange, means, number: number?, new_device })
-            }),
-        }
+        MembershipRecord { leaving: self.leaving, suspended_for_leaving: self.suspended_for_leaving }
     }
 
     /// Changes the entry; its record is given out again if that changes too.
@@ -208,18 +197,24 @@ impl HostedMember {
 
     /// Ends the current code with this state.
     fn end_code(&mut self, state: CodeState) {
-        self.change(|entry| {
-            if let Some(code) = entry.code.take() {
-                entry.earlier = Some((code.exchange, state));
-            }
-        });
+        if let Some(code) = self.code.take() {
+            self.earlier = Some((code.exchange, state));
+        }
     }
 
     /// The number of the current code in the logical device, if it is open.
     pub(crate) fn open_code(&self) -> Option<u32> {
         match self.code?.stage {
-            Stage::Open { code_id } => Some(code_id),
-            _ => None,
+            Stage::Open { code_id, .. } => Some(code_id),
+            Stage::Awaiting { .. } => None,
+        }
+    }
+
+    /// The new device that came with the current code and waits for the decision.
+    fn awaited_device(&self) -> Option<KeyReference> {
+        match self.code?.stage {
+            Stage::Awaiting { new_device } => Some(new_device),
+            Stage::Open { .. } => None,
         }
     }
 
@@ -228,24 +223,16 @@ impl HostedMember {
         match (&self.code, self.earlier) {
             (Some(code), _) if code.exchange == exchange => match code.stage {
                 Stage::Open { .. } => CodeState::Open,
-                Stage::Awaiting => CodeState::AwaitingDecision,
-                Stage::Loaded => CodeState::Unknown,
+                Stage::Awaiting { .. } => CodeState::AwaitingDecision,
             },
             (_, Some((earlier, state))) if earlier == exchange => state,
             _ => CodeState::Unknown,
         }
     }
 
-    /// The group state says whether the new device is a group member; the host holds no admission request of it
-    /// any more.
+    /// The host holds no admission request of the new device any more, and its group state names it or does not.
     fn decided(&mut self, is_named: bool) {
-        let awaited = matches!(self.code, Some(CurrentCode { stage: Stage::Awaiting, .. }));
-        match (is_named, awaited) {
-            (true, _) => self.end_code(CodeState::Admitted),
-            (false, true) => self.end_code(CodeState::Refused),
-            // The code was open when the host restarted, which closed it.
-            (false, false) => self.change(|entry| entry.code = None),
-        }
+        self.end_code(if is_named { CodeState::Admitted } else { CodeState::Refused });
     }
 }
 
@@ -265,12 +252,9 @@ fn group_members<D: HostDevice>(device: &D) -> impl Iterator<Item = Result<KeyRe
     (0..=u16::MAX).map_while(|position| device.group_member(position).transpose())
 }
 
-/// A code that the logical device has just opened.
-struct OpenedCode {
-    code_id: u32,
-    means: CodeMeans,
-    number: Option<KeyReference>,
-    new_device: Option<KeyReference>,
+/// The notes of the codes with which the waiting devices came, as far as the logical device can tell.
+fn notes_of_waiting<D: HostDevice>(device: &D) -> impl Iterator<Item = (CodeNote, KeyReference)> + '_ {
+    waiting_devices(device).flatten().filter_map(|waiting| Some((waiting.note?, waiting.device)))
 }
 
 /// The error of a device that is not the host.
@@ -296,7 +280,7 @@ fn refused_code(reason: CodeNotOpened) -> Answered {
 }
 
 /// The host of Membership Request. It executes the requests of the group members, opens and closes their
-/// codes in the logical device, and remembers who brought which new device and who is leaving.
+/// codes in the logical device, notes there who brought each, and remembers who is leaving.
 ///
 /// # Use
 ///
@@ -309,9 +293,10 @@ fn refused_code(reason: CodeNotOpened) -> Answered {
 /// 3. Pass every [`crate::ProtocolEvent::Request`] of [`MEMBERSHIP_REQUEST`] to [`Self::take_request`], once
 ///    the events of the logical device are taken.
 /// 4. After each of these, store the records of [`Self::poll_record`], say so with [`Self::record_stored`],
-///    and take the notices of [`Self::poll_notice`]. What a record belongs to is answered only then. The
-///    records are stored before the next message of the network is given to the logical device: otherwise a
-///    new device could be recorded there and its origin not here if the power fails in between.
+///    and take the notices of [`Self::poll_notice`]. A record says that a group member is leaving, and the
+///    request to leave is answered once it is stored.
+/// 5. Show the group owner with each new device who brought its code: [`CodeNote::read`] reads it from the
+///    admission request.
 #[derive(Debug)]
 pub struct MembershipHost<'m> {
     settings: MembershipSettings,
@@ -349,13 +334,6 @@ impl<'m> MembershipHost<'m> {
         entry.suspended_for_leaving = record.suspended_for_leaving;
         // The power may have failed after the record was stored and before the suspension was.
         entry.suspension = if record.suspended_for_leaving { OwedSuspension::Owed } else { OwedSuspension::None };
-        entry.code = record.code.map(|code| CurrentCode {
-            exchange: code.exchange,
-            means: code.means,
-            stage: Stage::Loaded,
-            number: Some(code.number),
-            new_device: code.new_device,
-        });
         Ok(())
     }
 
@@ -375,26 +353,6 @@ impl<'m> MembershipHost<'m> {
         Ok(())
     }
 
-    /// Who brought the bootstrapping code with `code_number`, by which a new device that waits for the decision
-    /// of the group owner is known ([`cpb::device::requests::AdmissionRequest::code_number`]). Ask once every
-    /// event of the logical device is taken. The application shows it with the new device
-    /// (`membership-request.md` 4.3).
-    ///
-    /// `None` if no group member is known to have brought it. The application then says that it does not know
-    /// how the code came to the host. It says that the code was entered on the host only if it remembers this
-    /// number of a code that it entered or issued there itself.
-    ///
-    /// The number of a short code is known only once a new device has come with it: if the power fails after
-    /// the logical device has stored the new device and before the record of the group member is stored, the
-    /// origin is not known after the restart.
-    #[must_use]
-    pub fn origin_of(&self, code_number: &KeyReference) -> Option<CodeOrigin> {
-        self.members.iter().flatten().find_map(|entry| {
-            let code = entry.code.filter(|code| code.number == Some(*code_number))?;
-            Some(CodeOrigin { member: entry.member, means: code.means })
-        })
-    }
-
     /// The next record to store in nonvolatile memory under the key reference of its group member, in `record`,
     /// and its length. With the length 0 the record of this group member is deleted. Say with
     /// [`Self::record_stored`] when that is done; until then it gives no other record of this group member.
@@ -402,7 +360,7 @@ impl<'m> MembershipHost<'m> {
     pub fn poll_record(&mut self, record: &mut [u8; MAX_MEMBERSHIP_RECORD_LENGTH]) -> Option<(KeyReference, usize)> {
         let entry = self.members.iter_mut().flatten().find(|entry| entry.storing == Storing::Changed)?;
         entry.storing = Storing::Given { changed_since: false };
-        for waiting in [&mut entry.code_request, &mut entry.leave_request].into_iter().flatten() {
+        if let Some(waiting) = entry.leave_request.as_mut() {
             waiting.recorded = true;
         }
         Some((entry.member, entry.record().write(record)))
@@ -442,8 +400,8 @@ impl<'m> MembershipHost<'m> {
     // ---------------------------------------------------------------------------------------
     // Requests.
 
-    /// Executes a request of [`MEMBERSHIP_REQUEST`] and answers it, at once or when its record is stored. Every
-    /// error it answers with is in the log of `protocols`.
+    /// Executes a request of [`MEMBERSHIP_REQUEST`] and answers it, at once or, for one to leave, when its record
+    /// is stored. Every error it answers with is in the log of `protocols`.
     ///
     /// The error `busy` can also mean that
     ///
@@ -490,10 +448,16 @@ impl<'m> MembershipHost<'m> {
             MembershipRequest::read(body, suite).map_err(|(code, cause)| Answered { code, cause, status: None })?;
         match body {
             MembershipRequest::CodeState(code) => {
-                let state = self.find_mut(&held.sender).map_or(CodeState::Unknown, |entry| {
-                    settle(entry, device);
-                    entry.state_of(code)
-                });
+                let awaits = |(note, _): (CodeNote, _)| note.origin.member == held.sender && note.exchange == code;
+                let state = if notes_of_waiting(device).any(awaits) {
+                    self.take_waiting_devices(device);
+                    CodeState::AwaitingDecision
+                } else {
+                    self.find_mut(&held.sender).map_or(CodeState::Unknown, |entry| {
+                        settle(entry, device);
+                        entry.state_of(code)
+                    })
+                };
                 // Every one of these requests has a place for its answer.
                 let _ = protocols.respond(now, request, &[state.value()]);
                 Ok(())
@@ -547,7 +511,8 @@ impl<'m> MembershipHost<'m> {
             .filter(|entry| if obtains { entry.allowed.obtain } else { entry.allowed.convey })
             .ok_or(NOT_ALLOWED)?;
         settle(entry, device);
-        if entry.code_request.is_some() || (entry.code.is_some() && entry.open_code().is_none()) {
+        let brought = |(note, _): (CodeNote, _)| note.origin.member == held.sender;
+        if entry.awaited_device().is_some() || notes_of_waiting(device).any(brought) {
             return Err(busy(LogCause::CodeUndecided));
         }
         let waiting = waiting_devices(device).flatten().count();
@@ -558,7 +523,7 @@ impl<'m> MembershipHost<'m> {
             protocols.check_code_fits(suite, held)?;
         }
         let open = |protocols: &mut ApplicationProtocols<'_>, device: &mut D| {
-            open_code(protocols, device, now, seconds, request, suite)
+            open_code(protocols, device, now, seconds, request, held, suite)
         };
         let opened = match open(protocols, device) {
             // The room or the code is taken by the earlier code of this group member itself.
@@ -571,23 +536,18 @@ impl<'m> MembershipHost<'m> {
             }
             opened => opened,
         };
-        let opened = opened.map_err(refused_code)?;
+        let (code_id, form) = opened.map_err(refused_code)?;
         if let Err(error) = close_open_code(entry, device, now) {
             // It is not open any more, which is the worst that can have come of the new one too.
-            let _ = device.revoke_code(now, opened.code_id);
+            let _ = device.revoke_code(now, code_id);
             return Err(error);
         }
-        let OpenedCode { code_id, means, number, new_device } = opened;
-        entry.change(|entry| {
-            let stage = Stage::Open { code_id };
-            entry.code = Some(CurrentCode { exchange: held.exchange, means, stage, number, new_device });
-        });
-        if number.is_some() {
-            entry.code_request = Some(Waiting { request, recorded: false });
-        } else {
-            // Nothing of a short code is recorded before a new device came with it.
-            let _ = protocols.respond(now, request, &[]);
-        }
+        entry.code = Some(CurrentCode { exchange: held.exchange, stage: Stage::Open { code_id, form } });
+        // Every one of these requests has a place for its answer.
+        let _ = match form {
+            OpenForm::Issued => protocols.send_prepared_response(now, request),
+            OpenForm::OfDevice { .. } | OpenForm::Short => protocols.respond(now, request, &[]),
+        };
         Ok(())
     }
 
@@ -613,16 +573,11 @@ impl<'m> MembershipHost<'m> {
         protocols.follow(now, &device.state());
         let entry = self.find_mut(member).ok_or(Refusal::InvalidArgument)?;
         let Storing::Given { changed_since } = entry.storing else { return Err(Refusal::InvalidArgument) };
-        let recorded = |waiting: &mut Waiting| waiting.recorded;
-        let code_request = entry.code_request.take_if(recorded).map(|waiting| waiting.request);
-        let leave_request = entry.leave_request.take_if(recorded).map(|waiting| waiting.request);
+        let leave_request = entry.leave_request.take_if(|waiting| waiting.recorded).map(|waiting| waiting.request);
         if stored {
             entry.storing = if changed_since { Storing::Changed } else { Storing::Stored };
-            // A request that is not held any more, as after a wipe, has no answer.
-            if let Some(request) = code_request {
-                let _ = protocols.send_prepared_response(now, request);
-            }
             if let Some(request) = leave_request {
+                // A request that is not held any more, as after a wipe, has no answer.
                 let _ = protocols.respond(now, request, &[]);
                 entry.notes.leaving = true;
                 if entry.suspended_for_leaving {
@@ -630,7 +585,7 @@ impl<'m> MembershipHost<'m> {
                 }
             }
         } else {
-            not_stored(entry, protocols, device, now, [code_request, leave_request]);
+            not_stored(entry, protocols, now, leave_request);
         }
         self.suspend_owed(protocols, device, now);
         protocols.go_on(device, now);
@@ -652,14 +607,15 @@ impl<'m> MembershipHost<'m> {
             entry.storing = Storing::Changed;
         }
         match event {
-            Event::BootstrappingCodeClosed { device: new_device, code_number, code_id, reason } => {
-                self.code_closed(*code_id, *reason, new_device, code_number);
+            Event::BootstrappingCodeClosed { device: new_device, code_id, reason, .. } => {
+                self.code_closed(*code_id, *reason, *new_device);
             }
             Event::GroupStateAccepted { .. } => self.take_group_state(protocols, device, now),
             Event::SessionStarted => {
                 for entry in self.members.iter_mut().flatten() {
                     settle(entry, device);
                 }
+                self.take_waiting_devices(device);
             }
             Event::SuspensionChanged { device: member, suspended: true } => {
                 if let Some(entry) = self.find_mut(member) {
@@ -675,7 +631,7 @@ impl<'m> MembershipHost<'m> {
             Event::HostLost => {
                 for entry in self.members.iter_mut().flatten() {
                     forget(entry, protocols, now, NOT_HOST);
-                    entry.change(|entry| entry.code = None);
+                    entry.code = None;
                     entry.earlier = None;
                 }
             }
@@ -684,17 +640,25 @@ impl<'m> MembershipHost<'m> {
         self.suspend_owed(protocols, device, now);
     }
 
-    fn code_closed(&mut self, code_id: u32, reason: CodeCloseReason, device: &KeyReference, number: &KeyReference) {
+    /// Takes up the codes of the new devices that wait for the decision, which a restart made this host forget, so
+    /// that it can later tell what was decided. Of a code without room here it then says `unknown`.
+    fn take_waiting_devices<D: HostDevice>(&mut self, device: &D) {
+        for (CodeNote { origin, exchange }, new_device) in notes_of_waiting(device) {
+            if let Some(entry) = self.find_or_add(&origin.member).filter(|entry| entry.code.is_none()) {
+                entry.code = Some(CurrentCode { exchange, stage: Stage::Awaiting { new_device } });
+            }
+        }
+    }
+
+    fn code_closed(&mut self, code_id: u32, reason: CodeCloseReason, new_device: KeyReference) {
         let entry = self.members.iter_mut().flatten().find(|entry| entry.open_code() == Some(code_id));
         let Some(entry) = entry else { return };
         match reason {
-            CodeCloseReason::Used => entry.change(|entry| {
+            CodeCloseReason::Used => {
                 if let Some(code) = entry.code.as_mut() {
-                    code.stage = Stage::Awaiting;
-                    code.number = Some(*number);
-                    code.new_device = Some(*device);
+                    code.stage = Stage::Awaiting { new_device };
                 }
-            }),
+            }
             CodeCloseReason::TimePassed => entry.end_code(CodeState::Expired),
             CodeCloseReason::FailedChecks => entry.end_code(CodeState::ChecksFailed),
             CodeCloseReason::Revoked | CodeCloseReason::OwnerKeyUpdated => entry.end_code(CodeState::Revoked),
@@ -712,12 +676,11 @@ impl<'m> MembershipHost<'m> {
             let Ok(member) = member else { return };
             for entry in self.members.iter_mut().flatten() {
                 entry.named.member |= entry.member == member;
-                entry.named.new_device |= entry.code.is_some_and(|code| code.new_device == Some(member));
+                entry.named.new_device |= entry.awaited_device() == Some(member);
             }
         }
         for entry in self.members.iter_mut().flatten() {
-            let awaits = entry.code.is_some() && entry.open_code().is_none();
-            if awaits && is_waiting(entry, device) == Ok(false) {
+            if entry.awaited_device().is_some() && is_waiting(entry, device) == Ok(false) {
                 entry.decided(entry.named.new_device);
             }
             if !entry.named.member {
@@ -781,49 +744,45 @@ impl<'m> MembershipHost<'m> {
     }
 }
 
-/// Opens the code that `request` conveys or asks for. An issued code is written into the place of the answer.
+/// Opens the code that `request` conveys or asks for, and notes in the logical device who brought it. An issued code
+/// is written into the place of the answer.
 fn open_code<D: HostDevice>(
     protocols: &mut ApplicationProtocols<'_>,
     device: &mut D,
     now: u64,
     seconds: u32,
     request: RequestHandle,
+    held: &HeldMembershipRequest,
     suite: CipherSuite,
-) -> Result<OpenedCode, CodeNotOpened> {
+) -> Result<(u32, OpenForm), CodeNotOpened> {
     let body = protocols.request_body(request).unwrap_or(&[]);
-    let body = MembershipRequest::read(body, suite).map_err(|_| CodeNotOpened::Malformed)?;
-    if let MembershipRequest::ShortCode(digits) = body {
-        let code_id = device.enter_short_code(now, seconds, digits)?;
-        return Ok(OpenedCode { code_id, means: CodeMeans::Conveyed, number: None, new_device: None });
-    }
-    // Without its number the origin of the code could not be recorded.
-    let not_built = CodeNotOpened::Other(Status::NotBuilt);
-    if Hash::of_suite(suite).is_none() {
-        return Err(not_built);
-    }
-    if let MembershipRequest::DeviceCode(code) = body {
-        let number = code_number(suite, code.secret).ok_or(not_built)?;
-        let new_device = KeyReference::new(code.new_device);
-        let code_id = device.accept_code(now, seconds, code.message)?;
-        // The answer is empty.
-        let _ = protocols.prepare_response(request, |_| Ok::<_, CodeNotOpened>(0));
-        return Ok(OpenedCode { code_id, means: CodeMeans::Conveyed, number: Some(number), new_device });
-    }
-    let mut issued = None;
-    let prepared = protocols.prepare_response(request, |place| {
-        let (length, code_id) = device.issue_code(now, seconds, place)?;
-        let secret = place.get(..length).and_then(issued_code_secret);
-        issued = Some((code_id, secret.and_then(|secret| code_number(suite, secret))));
-        Ok(length)
-    });
-    prepared.unwrap_or(Err(CodeNotOpened::NoRoom))?;
-    let (code_id, number) = issued.ok_or(CodeNotOpened::NoRoom)?;
-    if number.is_none() {
-        // What the logical device wrote is no bootstrapping code.
+    let (code_id, form) = match MembershipRequest::read(body, suite).map_err(|_| CodeNotOpened::Malformed)? {
+        MembershipRequest::ShortCode(digits) => (device.enter_short_code(now, seconds, digits)?, OpenForm::Short),
+        MembershipRequest::DeviceCode(code) => {
+            let number = code_number(suite, code.secret).ok_or(CodeNotOpened::Other(Status::NotBuilt))?;
+            (device.accept_code(now, seconds, code.message)?, OpenForm::OfDevice { number })
+        }
+        _ => {
+            let mut issued = None;
+            let prepared = protocols.prepare_response(request, |place| {
+                let (length, code_id) = device.issue_code(now, seconds, place)?;
+                issued = Some(code_id);
+                Ok(length)
+            });
+            prepared.unwrap_or(Err(CodeNotOpened::NoRoom))?;
+            (issued.ok_or(CodeNotOpened::NoRoom)?, OpenForm::Issued)
+        }
+    };
+    let means = if form == OpenForm::Issued { CodeMeans::Obtained } else { CodeMeans::Conveyed };
+    let note = CodeNote { origin: CodeOrigin { member: held.sender, means }, exchange: held.exchange };
+    let mut place = [0; MAX_CODE_NOTE_LENGTH];
+    let noted = note.write(&mut place).ok_or(Status::Internal).and_then(|note| device.set_code_note(code_id, note));
+    if let Err(status) = noted {
+        // Nobody could tell the group owner who brought this code.
         let _ = device.revoke_code(now, code_id);
-        return Err(CodeNotOpened::Other(Status::Internal));
+        return Err(CodeNotOpened::Other(status));
     }
-    Ok(OpenedCode { code_id, means: CodeMeans::Obtained, number, new_device: None })
+    Ok((code_id, form))
 }
 
 /// Whether `request` conveys the code that `entry` has open. Of a short code no more is known here than that it is
@@ -834,10 +793,12 @@ fn conveys_open_code(
     request: RequestHandle,
     suite: CipherSuite,
 ) -> bool {
-    let number = entry.code.and_then(|code| code.number);
+    let Some(CurrentCode { stage: Stage::Open { form, .. }, .. }) = entry.code else { return false };
     match MembershipRequest::read(protocols.request_body(request).unwrap_or(&[]), suite) {
-        Ok(MembershipRequest::DeviceCode(code)) => number.is_some() && number == code_number(suite, code.secret),
-        Ok(MembershipRequest::ShortCode(_)) => number.is_none(),
+        Ok(MembershipRequest::DeviceCode(code)) => {
+            code_number(suite, code.secret).is_some_and(|number| form == OpenForm::OfDevice { number })
+        }
+        Ok(MembershipRequest::ShortCode(_)) => form == OpenForm::Short,
         _ => false,
     }
 }
@@ -851,19 +812,12 @@ fn close_open_code<D: HostDevice>(entry: &mut HostedMember, device: &mut D, now:
     Ok(())
 }
 
-/// Whether the new device of the current code of `entry` waits for the decision of the group owner; if it does,
-/// the entry says so from now on.
-fn is_waiting<D: HostDevice>(entry: &mut HostedMember, device: &D) -> Result<bool, Status> {
-    let Some(number) = entry.code.and_then(|code| code.number) else { return Ok(false) };
+/// Whether the new device that came with the current code of `entry` still waits for the decision of the group owner.
+fn is_waiting<D: HostDevice>(entry: &HostedMember, device: &D) -> Result<bool, Status> {
+    let Some(code) = entry.code else { return Ok(false) };
     for waiting in waiting_devices(device) {
-        let waiting = waiting?;
-        if waiting.code_number == number {
-            entry.change(|entry| {
-                if let Some(code) = entry.code.as_mut() {
-                    code.stage = Stage::Awaiting;
-                    code.new_device = Some(waiting.device);
-                }
-            });
+        let note = waiting?.note;
+        if note.is_some_and(|note| note.origin.member == entry.member && note.exchange == code.exchange) {
             return Ok(true);
         }
     }
@@ -871,12 +825,12 @@ fn is_waiting<D: HostDevice>(entry: &mut HostedMember, device: &D) -> Result<boo
 }
 
 /// Brings the current code of `entry` up to what the logical device holds: no event tells that the group owner
-/// refused a new device, or what was held at a restart. What the logical device cannot tell now stays as it is.
+/// refused a new device. What the logical device cannot tell now stays as it is.
 fn settle<D: HostDevice>(entry: &mut HostedMember, device: &D) {
-    if entry.code.is_none() || entry.open_code().is_some() || is_waiting(entry, device) != Ok(false) {
+    let Some(new_device) = entry.awaited_device() else { return };
+    if is_waiting(entry, device) != Ok(false) {
         return;
     }
-    let Some(new_device) = entry.code.and_then(|code| code.new_device) else { return entry.decided(false) };
     let named = group_members(device).find_map(|member| match member {
         Ok(member) => (member == new_device).then_some(Ok(())),
         Err(status) => Some(Err(status)),
@@ -888,9 +842,9 @@ fn settle<D: HostDevice>(entry: &mut HostedMember, device: &D) {
     }
 }
 
-/// Forgets what only a group member of this host has, and refuses its requests that wait.
+/// Forgets what only a group member of this host has, and refuses its request that waits.
 fn forget(entry: &mut HostedMember, protocols: &mut ApplicationProtocols<'_>, now: u64, error: Answered) {
-    for waiting in [entry.code_request.take(), entry.leave_request.take()].into_iter().flatten() {
+    if let Some(waiting) = entry.leave_request.take() {
         // A request that is not held any more needs no answer.
         let _ = protocols.refuse_request(now, waiting.request, error);
     }
@@ -903,36 +857,25 @@ fn forget(entry: &mut HostedMember, protocols: &mut ApplicationProtocols<'_>, no
     });
 }
 
-/// The record of `entry` was not stored: the requests that waited for it, one for a code and one to leave, fail.
-fn not_stored<D: HostDevice>(
+/// The record of `entry` was not stored: the request to leave that waited for it, if one did, fails.
+fn not_stored(
     entry: &mut HostedMember,
     protocols: &mut ApplicationProtocols<'_>,
-    device: &mut D,
     now: u64,
-    [code_request, leave_request]: [Option<RequestHandle>; 2],
+    leave_request: Option<RequestHandle>,
 ) {
     let error = Answered { code: ErrorCode::EXECUTION_FAILED, cause: LogCause::RecordNotStored, status: None };
-    if code_request.is_none() && leave_request.is_none() {
+    let Some(request) = leave_request else {
         entry.storing = Storing::Failed;
         protocols.log_membership(now, entry.member, error.cause, None);
         return;
-    }
-    if let Some(request) = code_request {
-        let was_closed = entry.open_code().is_some() && close_open_code(entry, device, now).is_ok();
-        // A request that is not held any more needs no answer.
-        let _ = if was_closed {
-            protocols.refuse_request(now, request, error)
-        } else {
-            protocols.send_prepared_response(now, request)
-        };
-    }
-    if let Some(request) = leave_request {
-        entry.change(|entry| {
-            entry.leaving = false;
-            entry.suspended_for_leaving = false;
-        });
-        let _ = protocols.refuse_request(now, request, error);
-    }
+    };
+    entry.change(|entry| {
+        entry.leaving = false;
+        entry.suspended_for_leaving = false;
+    });
+    // A request that is not held any more needs no answer.
+    let _ = protocols.refuse_request(now, request, error);
     // The record may be in the memory all the same, although its writing was reported to have failed.
     entry.storing = Storing::Changed;
 }

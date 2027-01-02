@@ -39,8 +39,8 @@ const NAME: &[u8] = b"Door";
 const ITERATIONS: u32 = 1000;
 /// The place for a code of a new device; a code of this cipher suite is shorter.
 const CODE_CAPACITY: usize = 512;
-/// The number of no code.
-const NO_CODE: [u8; 32] = [7; 32];
+/// A note that no host of Membership Request wrote.
+const OTHER_NOTE: &[u8] = b"entered at the front door";
 
 fn host_config() -> MembershipHostConfigFields {
     MembershipHostConfigFields {
@@ -206,35 +206,24 @@ impl Group {
         self.run();
     }
 
-    /// The number of the code with which `device` waits for the decision of the group owner.
-    fn number_of_the_code_of(&self, device: usize) -> Vec<u8> {
+    /// The number of the code with which `device` waits for the decision of the group owner, and the note kept
+    /// with it.
+    fn code_of(&self, device: usize) -> (Vec<u8>, Vec<u8>) {
         let core = self.network.devices[LAMP].core;
         let mut request: AdmissionRequestFields = empty();
         // SAFETY: the core is live and the structure is the test's.
         core_ok(unsafe { cpb_core_get_admission_request(core, 0, &raw mut request) });
         assert!(same_device(&request.device, &self.network.devices[device].reference));
-        bytes_of(request.code_number)
+        (bytes_of(request.code_number), bytes_of(request.code_note))
     }
 
     /// The new device came with the code of `exchange`; the group owner then refuses it.
     fn came_with(&mut self, device: usize, exchange: ExchangeIdFields, means: &str) {
-        let number = self.number_of_the_code_of(device);
-        let phone = self.network.devices[PHONE].reference;
-        let means = enumerated(&format!("CPB_CODE_MEANS_{means}"));
-        let of_the_phone = |origin: Option<CodeOriginFields>| {
-            let origin = origin.unwrap();
-            assert!(same_device(&origin.member, &phone));
-            assert_eq!(origin.means, means);
-        };
-        of_the_phone(origin_of(self.host, &number));
-        assert!(origin_of(self.host, &NO_CODE).is_none());
-        // After a restart the record says it.
-        let (_memory, restarted) = new_host(&host_config());
-        // SAFETY: the host is live and the pointers are to values of the test.
-        ok(unsafe {
-            cpb_membership_host_load_record(restarted, &raw const phone, self.record.as_ptr(), self.record.len())
-        });
-        of_the_phone(origin_of(restarted, &number));
+        let (number, note) = self.code_of(device);
+        let origin = origin_of(&note).unwrap();
+        assert!(same_device(&origin.member, &self.network.devices[PHONE].reference));
+        assert_eq!(origin.means, enumerated(&format!("CPB_CODE_MEANS_{means}")));
+        assert!(!self.store_record(true), "no record of the host is needed for a code");
         self.code_is(exchange, "AWAITING_DECISION");
         // SAFETY: the core is live and the bytes are the test's.
         core_ok(unsafe {
@@ -256,9 +245,9 @@ impl Group {
     }
 }
 
-fn origin_of(host: *const MembershipHostHandle, number: &[u8]) -> Option<CodeOriginFields> {
-    // SAFETY: the host is live, and the structure is the one to fill.
-    polled(|origin| unsafe { cpb_membership_host_get_origin(host, number.as_ptr(), number.len(), origin) })
+fn origin_of(note: &[u8]) -> Option<CodeOriginFields> {
+    // SAFETY: the structure is the one to fill.
+    polled(|origin| unsafe { cpb_read_code_note(note.as_ptr(), note.len(), origin) })
 }
 
 #[test]
@@ -295,11 +284,6 @@ fn another_number_of_admission_requests_loses_no_device_that_waits() {
         let (exchange, code) = group.code_of_the_host();
         group.bootstrap(door, &code);
         let (_memory, host) = new_host(&MembershipHostConfigFields { max_admission_requests: told, ..host_config() });
-        let phone = group.network.devices[PHONE].reference;
-        // SAFETY: the host is live and the pointers are to values of the test.
-        ok(unsafe {
-            cpb_membership_host_load_record(host, &raw const phone, group.record.as_ptr(), group.record.len())
-        });
         group.host = host;
         group.network.devices[LAMP].host = host;
         group.came_with(door, exchange, "OBTAINED");
@@ -332,10 +316,10 @@ fn a_code_that_the_core_has_no_room_for_waits_for_the_decision_on_another() {
     }
     // The speaker asks: its code is open, and the core holds the door alone.
     group.code_is(exchanges[1], "OPEN");
-    let number = group.number_of_the_code_of(door);
+    let (_, note) = group.code_of(door);
     group.asker = PHONE;
     group.code_is(exchanges[0], "AWAITING_DECISION");
-    assert!(origin_of(group.host, &number).is_some());
+    assert!(origin_of(&note).is_some());
 }
 
 #[test]
@@ -420,7 +404,7 @@ fn a_record_that_is_not_stored_is_answered_with_an_error() {
     let mut group = Group::new();
     // SAFETY: the handles are live and the pointers are to values of the test.
     let exchange = group.send(&|protocols, core, now, host, exchange| unsafe {
-        cpb_protocols_request_code(protocols, core, now, host, exchange)
+        cpb_protocols_send_leave(protocols, core, now, host, exchange)
     });
     group.network.run();
     let (protocols, core, _, now) = group.network.at(LAMP);
@@ -524,7 +508,7 @@ fn each_function_of(
 ) -> Vec<(&'static str, u32)> {
     let (mut member, mut length, mut is_taken) = (NO_DEVICE, 0, false);
     let mut record = [0; MAX_MEMBERSHIP_RECORD_LENGTH];
-    let (mut origin, mut notice): (CodeOriginFields, MembershipNoticeFields) = (empty(), empty());
+    let mut notice: MembershipNoticeFields = empty();
     let event = empty();
     let someone = &raw const SOMEONE;
     // SAFETY: the handles are live, or those the case names; the pointers are to values of this function.
@@ -540,7 +524,6 @@ fn each_function_of(
             ("take_request", cpb_membership_host_take_request(host, protocols, core, 0, 0)),
             ("poll_record", cpb_membership_host_poll_record(host, to, place, record.len(), &raw mut length)),
             ("record_stored", cpb_membership_host_record_stored(host, protocols, core, 0, someone, true)),
-            ("get_origin", cpb_membership_host_get_origin(host, NO_CODE.as_ptr(), NO_CODE.len(), &raw mut origin)),
             ("poll_notice", cpb_membership_host_poll_notice(host, &raw mut notice)),
             ("keep_member", cpb_membership_host_keep_member(host, protocols, core, 0, someone)),
             ("wipe", cpb_membership_host_wipe(host)),
@@ -589,10 +572,12 @@ fn the_pointers_of_a_host_are_checked() {
         ] {
             check(cpb_membership_host_poll_record(host, member, place, capacity, length), S::InvalidArgument);
         }
-        let number = NO_CODE.as_ptr();
-        check(cpb_membership_host_get_origin(host, null(), NO_CODE.len(), &raw mut origin), S::InvalidArgument);
-        check(cpb_membership_host_get_origin(host, number, NO_CODE.len(), null_mut()), S::InvalidArgument);
-        check(cpb_membership_host_get_origin(host, number, NO_CODE.len(), &raw mut origin), S::Empty);
+        check(cpb_read_code_note(null(), 1, &raw mut origin), S::InvalidArgument);
+        check(cpb_read_code_note(OTHER_NOTE.as_ptr(), OTHER_NOTE.len(), null_mut()), S::InvalidArgument);
+        check(cpb_read_code_note(OTHER_NOTE.as_ptr(), OTHER_NOTE.len(), &raw mut origin), S::Empty);
+        check(cpb_read_code_note(null(), 0, &raw mut origin), S::Empty);
+        origin.struct_size -= 1;
+        check(cpb_read_code_note(null(), 0, &raw mut origin), S::InvalidArgument);
         check(cpb_membership_host_poll_notice(host, &raw mut small), S::InvalidArgument);
         check(cpb_membership_host_poll_notice(host, null_mut()), S::InvalidArgument);
     }

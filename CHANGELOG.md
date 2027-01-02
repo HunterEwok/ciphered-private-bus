@@ -8,6 +8,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- `cpb_core_set_code_note` and the field `code_note` of `cpb_admission_request`: the application of a host keeps a
+  note of at most `CPB_MAX_CODE_NOTE_LENGTH` (80) bytes with an open bootstrapping code, such as who brought the
+  code. The core writes the note into the record of the admission request made with the code and gives it back
+  with the request, also after a restart, so a loss of power cannot leave a new device that waits for the group
+  owner without it. The record of an admission request has a new form; one of an earlier version is still read.
 - The application protocols Object Transfer (0x0004) and Membership Request (0x0005) in the crate
   `ciphered-private-bus-protocols` and in its C interface, `cpb_application_protocols.h`. A device offers an object,
   another reads it in ranges and checks it against its hash; the application data of a group are read and written

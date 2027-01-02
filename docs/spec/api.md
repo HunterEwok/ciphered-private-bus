@@ -888,6 +888,17 @@ a short code failed its checks, revoked, or the owner key updated. The core repo
 as soon as its queue of events has room. The host keeps its open codes, and the closings still to be
 reported, in volatile memory only: a restart ends both without an event.
 
+The application can keep a note with an open code, of at most `CPB_MAX_CODE_NOTE_LENGTH` bytes, with
+`cpb_core_set_code_note`: for example who brought the code to the host. The core does not read the
+note and sends it to no device. When a new device is bootstrapped with the code, the note is part of
+the record of its admission request from the first write on, and `cpb_core_get_admission_request`
+gives it with the request, also after a restart. An application that has to know, for as long as the
+host holds an admission request, how the code of that request came to the host keeps it in the note:
+a record of its own could only be written after that of the core, and a loss of power between the
+two would leave the request without it. A short bootstrapping code has no number before a new device
+comes with it, so for such a code the note is the only place. The record of an admission request is
+not secret, so the note holds no secret.
+
 The place of a closed code is free at once, that of a used code once its admission request is
 reported. It stays taken only while a code that closed in it earlier is still to be reported: the
 issue, accept and enter functions may then give `CPB_STATUS_CAPACITY` until the application takes

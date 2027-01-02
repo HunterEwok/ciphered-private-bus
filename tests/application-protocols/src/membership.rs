@@ -152,6 +152,42 @@ pub fn is_short_code(digits: &str) -> bool {
     digits.chars().any(|digit| Some(digit) != first) && !RISING.starts_with(digits) && digits != falling
 }
 
+/// `digits` digits of which each follows the one before by `step`, where 0 follows 9 and 9 follows 0.
+#[must_use]
+pub fn digits_in_order(first: u8, step: u8, digits: usize) -> String {
+    (0..digits)
+        .scan(first, |next, _| {
+            let digit = *next;
+            *next = digit.wrapping_add(step) % 10;
+            Some(char::from(digit.wrapping_add(b'0')))
+        })
+        .collect()
+}
+
+/// The numbers with as many digits that are no short codes, of those with equal digits two (format 8.6).
+#[must_use]
+pub fn numbers_that_are_no_codes(digits: Option<usize>) -> Vec<String> {
+    let Some(digits) = digits else { return Vec::new() };
+    let down_from = if digits == 8 { 8 } else { 1 };
+    [(0, 0), (9, 0), (1, 1), (down_from, 9)].map(|(first, step)| digits_in_order(first, step, digits)).to_vec()
+}
+
+/// Numbers with `digits` digits that differ little from those the format leaves out.
+#[must_use]
+pub fn numbers_close_to_those_left_out(digits: usize) -> Vec<String> {
+    let zeros = "0".repeat(digits.saturating_sub(1));
+    let rising = digits_in_order(1, 1, digits);
+    let all_but_one = rising.get(..digits.saturating_sub(1)).unwrap_or_default();
+    vec![
+        format!("{zeros}1"),
+        format!("1{zeros}"),
+        digits_in_order(0, 1, digits),
+        digits_in_order(9, 9, digits),
+        digits_in_order(2, 1, digits),
+        format!("{all_but_one}0"),
+    ]
+}
+
 /// The kinds of bootstrapping codes this protocol carries (format 8.1).
 pub mod code_kind {
     /// A code that the host issues.

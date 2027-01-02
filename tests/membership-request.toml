@@ -142,7 +142,7 @@ tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code
 id = "MS-004"
 section = "3.1"
 phrase = "With `short_code`, `code` is the digits of a short bootstrapping code in ASCII, as many as the cipher suite of the group has ([FORMAT], Section 8.6)."
-tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::what_is_no_request_is_not_sent", "tests/application-protocols/tests/membership_rules.rs::numbers_close_to_those_left_out_are_codes", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::every_short_code_is_sent", "tests/application-protocols/tests/membership_requester.rs::what_is_no_request_is_not_sent", "tests/application-protocols/tests/membership_rules.rs::numbers_close_to_those_left_out_are_codes", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing", "tests/application-protocols/tests/membership_vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/membership_vectors.rs::the_second_reader_agrees_with_every_vector"]
 
 [[statement]]
 id = "MS-005"
@@ -464,7 +464,7 @@ tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code
 id = "ML-015"
 section = "6.1"
 first_cell = "`code` of a request with a short code"
-tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::what_is_no_request_is_not_sent", "tests/application-protocols/tests/membership_rules.rs::numbers_close_to_those_left_out_are_codes", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing"]
+tests = ["tests/application-protocols/tests/membership_codes.rs::a_conveyed_code_brings_its_new_device", "tests/application-protocols/tests/membership_requester.rs::a_request_has_the_bytes_of_the_document", "tests/application-protocols/tests/membership_requester.rs::every_short_code_is_sent", "tests/application-protocols/tests/membership_requester.rs::what_is_no_request_is_not_sent", "tests/application-protocols/tests/membership_rules.rs::numbers_close_to_those_left_out_are_codes", "tests/application-protocols/tests/membership_rules.rs::what_the_host_cannot_read_opens_nothing"]
 
 [[table_row]]
 id = "ML-016"

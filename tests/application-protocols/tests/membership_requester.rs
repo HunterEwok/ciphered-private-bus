@@ -7,7 +7,10 @@
 use cpb_application_protocols_sys::{
     cpb_code_state, cpb_exchange_outcome, cpb_protocols_status, cpb_request_execution,
 };
-use cpb_application_protocols_tests::membership::{MEMBERSHIP_REQUEST, MembershipBody, operation, read_state, state};
+use cpb_application_protocols_tests::membership::{
+    MEMBERSHIP_REQUEST, MembershipBody, is_short_code, numbers_close_to_those_left_out, numbers_that_are_no_codes,
+    operation, read_state, state,
+};
 use cpb_application_protocols_tests::membership_calls::read_code_state;
 use cpb_application_protocols_tests::membership_scenes::{
     CodeKind, HOST, NewCode, OTHER, REQUESTER, Scene, as_host, as_requester, code_kinds, issued_code_packets,
@@ -93,6 +96,30 @@ fn a_request_has_the_bytes_of_the_document() -> Result<(), Failure> {
     scene.stand.finish()
 }
 
+/// The library sends every number that is a short code, however close it is to those the format leaves out, and its host opens
+/// it.
+///
+/// Requirement: MS-004
+/// Requirement: ML-015
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn every_short_code_is_sent() -> Result<(), Failure> {
+    let test = test_name!("every_short_code_is_sent");
+    let Some(digits) = short_code_digits()? else { return Ok(()) };
+    let mut scene = Scene::both(test, SEED, roomy_host())?;
+    for text in numbers_close_to_those_left_out(digits).iter().filter(|text| is_short_code(text)) {
+        let (_, ended) = scene.calls_and_waits(&MembershipBody::short_code(text))?;
+        scene.stand.check_membership(
+            &["MS-004", "ML-015"],
+            "3.1",
+            &format!("the host takes the short code {text} from the library"),
+            &told_outcome(ended.as_ref()),
+            ended_with(ended.as_ref(), Outcome::CPB_EXCHANGE_OUTCOME_RESPONSE),
+        )?;
+    }
+    scene.stand.finish()
+}
+
 /// What the library does not send: a code to another device than the host, bytes that are no code of a new device, digits that
 /// are none of the cipher suite, and the protocol with the functions of the form.
 ///
@@ -142,13 +169,14 @@ fn what_is_no_request_is_not_sent() -> Result<(), Failure> {
     }
     let asked = digits.unwrap_or(8);
     let good = "3141592653589".get(..asked).unwrap_or_default().to_owned();
-    let bad = [
+    let mut bad = vec![
         String::new(),
         good.get(1..).unwrap_or_default().to_owned(),
         format!("{good}0"),
         format!("{}a", good.get(1..).unwrap_or_default()),
         format!("/{}", good.get(1..).unwrap_or_default()),
     ];
+    bad.extend(numbers_that_are_no_codes(digits));
     for text in bad {
         let (status, _) = scene.stand.send_short_code((REQUESTER, HOST), text.as_bytes())?;
         let refused = [Status::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT, Status::CPB_PROTOCOLS_STATUS_CORE_REFUSED];

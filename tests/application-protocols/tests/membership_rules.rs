@@ -8,11 +8,12 @@ use std::collections::HashSet;
 
 use cpb_application_protocols_sys::cpb_protocols_limits;
 use cpb_application_protocols_tests::membership::{
-    MEMBERSHIP_REQUEST, MembershipBody, form, is_short_code, operation, state,
+    MEMBERSHIP_REQUEST, MembershipBody, digits_in_order, form, is_short_code, numbers_close_to_those_left_out,
+    numbers_that_are_no_codes, operation, state,
 };
 use cpb_application_protocols_tests::membership_scenes::{
-    CODE_SECONDS, CodeKind, HOST, NewCode, OTHER, REQUESTER, Scene, as_host, as_requester, code_kinds, other_digits,
-    roomy_host, short_code_digits,
+    CODE_SECONDS, CodeKind, HOST, NewCode, OTHER, REQUESTER, Scene, as_host, as_requester, code_kinds, roomy_host,
+    short_code_digits,
 };
 use cpb_application_protocols_tests::messages::{ExchangeId, MAX_PAYLOAD_LENGTH, Message, code, packet_count, packets};
 use cpb_application_protocols_tests::protocols::{HostSetup, Setup};
@@ -36,17 +37,6 @@ const ADDED: &[u8] = &[0, 1, 2, 3];
 /// The digits of `text` as a request conveys them.
 fn digits_of(text: &str) -> Vec<u8> {
     MembershipBody::short_code(text).write()
-}
-
-/// `digits` digits of which each follows the one before by `step`, where 0 follows 9 and 9 follows 0.
-fn digits_in_order(first: u8, step: u8, digits: usize) -> String {
-    (0..digits)
-        .scan(first, |next, _| {
-            let digit = *next;
-            *next = digit.wrapping_add(step) % 10;
-            Some(char::from(digit.wrapping_add(b'0')))
-        })
-        .collect()
 }
 
 /// The bodies of requests without an operation, and of a code without its form.
@@ -87,14 +77,9 @@ fn shapeless_bodies(digits: Option<usize>) -> Vec<(Vec<u8>, u16)> {
     bodies
 }
 
-/// Numbers with the digits of the cipher suite that are no short codes: equal digits, and the digits in order up from 1 and
-/// down to 1.
-fn numbers_that_are_no_codes(digits: Option<usize>) -> Vec<Vec<u8>> {
-    let Some(digits) = digits else { return Vec::new() };
-    let down_from = if digits == 8 { 8 } else { 1 };
-    [(0, 0), (9, 0), (1, 1), (down_from, 9)]
-        .map(|(first, step)| digits_of(&digits_in_order(first, step, digits)))
-        .to_vec()
+/// The bodies that convey `numbers_that_are_no_codes`.
+fn bodies_without_a_code(digits: Option<usize>) -> Vec<Vec<u8>> {
+    numbers_that_are_no_codes(digits).iter().map(|text| digits_of(text)).collect()
 }
 
 /// The body with a whole code of a new device, with a field changed that says what the code is: nobody can open it.
@@ -145,7 +130,7 @@ fn what_the_host_cannot_read_opens_nothing() -> Result<(), Failure> {
         scene.is_refused((&rows, "3, 3.1, 3.5"), REQUESTER, &body, error)?;
     }
     let whole = another.conveyed().write();
-    for body in [numbers_that_are_no_codes(digits), damaged_codes(&whole), codes_of_other_lengths(&whole)].concat() {
+    for body in [bodies_without_a_code(digits), damaged_codes(&whole), codes_of_other_lengths(&whole)].concat() {
         let rows = ["MS-007", "ML-011", "ML-014", "ML-032"];
         scene.is_refused((&rows, "3.1, 3.5, 7"), REQUESTER, &body, code::MALFORMED_REQUEST)?;
     }
@@ -165,15 +150,7 @@ fn numbers_close_to_those_left_out_are_codes() -> Result<(), Failure> {
     let test = test_name!("numbers_close_to_those_left_out_are_codes");
     let Some(digits) = short_code_digits()? else { return Ok(()) };
     let mut scene = Scene::plain(test, SEED, roomy_host())?;
-    let close = [
-        format!("{}1", "0".repeat(digits.saturating_sub(1))),
-        format!("1{}", "0".repeat(digits.saturating_sub(1))),
-        digits_in_order(0, 1, digits),
-        digits_in_order(9, 9, digits),
-        digits_in_order(2, 1, digits),
-        other_digits(&digits_in_order(1, 1, digits)),
-    ];
-    for text in close {
+    for text in numbers_close_to_those_left_out(digits) {
         let conveyed = MembershipBody::short_code(&text);
         if is_short_code(&text) {
             scene.is_taken((&["MS-004", "ML-015"], "3.1"), REQUESTER, &conveyed)?;
@@ -280,11 +257,8 @@ fn errors_come_in_one_order() -> Result<(), Failure> {
         }
         let readable = if allowed { code::BUSY } else { code::NOT_ALLOWED };
         let whole = shown.conveyed().write();
-        // A number that is no code is found out only when the code is opened.
-        for body in numbers_that_are_no_codes(digits) {
-            scene.is_refused((&rows, "3.5"), REQUESTER, &body, readable)?;
-        }
-        for body in codes_of_other_lengths(&whole) {
+        // A number that is no code shows it by itself, before anybody opens it.
+        for body in [bodies_without_a_code(digits), codes_of_other_lengths(&whole)].concat() {
             scene.is_refused((&rows, "3.5"), REQUESTER, &body, code::MALFORMED_REQUEST)?;
         }
         let undecided = (["MP-004", "MS-024", "ML-010", "ML-012"].as_slice(), "3.5, 4");

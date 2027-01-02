@@ -38,6 +38,8 @@ pub struct AdmissionRequest {
     pub proposed_display_name: Vec<u8>,
     /// The code number of its bootstrapping code, which names the request.
     pub code_number: Vec<u8>,
+    /// The note the application kept with that code; empty if it kept none.
+    pub code_note: Vec<u8>,
 }
 
 /// A group state the core shows, copied out of it (api.md 8.3).
@@ -624,6 +626,19 @@ impl World {
         })
     }
 
+    /// `cpb_core_set_code_note`: no bytes are given as NULL with a length of 0.
+    ///
+    /// # Errors
+    ///
+    /// As `core_command`.
+    pub fn set_code_note(&mut self, position: usize, code_id: u32, note: &[u8]) -> Result<Call, String> {
+        let pointer = if note.is_empty() { std::ptr::null() } else { note.as_ptr() };
+        self.core_command(position, "cpb_core_set_code_note", |core| {
+            // SAFETY: the core is live; the note is valid for the call, and NULL only with a length of 0.
+            unsafe { cpb_sys::cpb_core_set_code_note(core, code_id, pointer, note.len()) }
+        })
+    }
+
     /// `cpb_core_create_group`: a new device takes the cipher suite, the confirming key of epoch 0 and
     /// the recovery key.
     ///
@@ -1069,6 +1084,8 @@ impl AdmissionRequest {
             proposed_display_name: unsafe { copy_bytes(function, &request.proposed_display_name) }?,
             // SAFETY: lent by the call that just returned.
             code_number: unsafe { copy_bytes(function, &request.code_number) }?,
+            // SAFETY: lent by the call that just returned.
+            code_note: unsafe { copy_bytes(function, &request.code_note) }?,
         })
     }
 }

@@ -206,6 +206,7 @@ int main(void) {
     OFFSET(cpb_admission_request, device_key);
     OFFSET(cpb_admission_request, proposed_display_name);
     OFFSET(cpb_admission_request, code_number);
+    OFFSET(cpb_admission_request, code_note);
     SIZE(cpb_group_state);
     ALIGN(cpb_group_state);
     OFFSET(cpb_group_state, struct_size);

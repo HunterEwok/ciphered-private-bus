@@ -33,7 +33,7 @@ use crate::deliveries::is_taken;
 use crate::full_load::check_common_keys;
 use crate::group::{
     CODE_VALID_SECONDS, Group, Member, add_admitted, admit_held_devices, bootstrap_with_host_code, group_with_members,
-    held_admission_requests, new_device, one_for_each_device, settle_network, state_of, step, step_ok,
+    has_the_notes, held_admission_requests, new_device, one_for_each_device, settle_network, state_of, step, step_ok,
 };
 use crate::json::{self, Value};
 use crate::largest_boot_count::{kept_record_near_the_largest_boot_count, start_near_the_largest_boot_count};
@@ -914,9 +914,10 @@ impl Life {
         Ok(())
     }
 
-    /// The core host issues a bootstrapping code; none if the codes of moves before took every place, for new devices
-    /// that the host answered not (format 8.2).
-    fn code_of_the_host(&mut self, world: &mut World, test: &str) -> Result<Option<Vec<u8>>, Failure> {
+    /// The core host issues a bootstrapping code for the new device that will propose `name`, and its application keeps
+    /// that name as the note of the code (api.md 7.2); none if the codes of moves before took every place, for new
+    /// devices that the host answered not (format 8.2).
+    fn code_of_the_host(&mut self, world: &mut World, test: &str, name: &[u8]) -> Result<Option<Vec<u8>>, Failure> {
         let host = self.group.host.device;
         let (call, issued) = manage::once_its_seed_is_written(world, host, |world| {
             Ok(world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?)
@@ -926,6 +927,8 @@ impl Life {
             return Ok(None);
         }
         step_ok(world, test, "api.md 7.2, format 8.1", call)?;
+        let call = world.set_code_note(host, issued.code_id, name)?;
+        step_ok(world, test, "api.md 7.2", call)?;
         Ok(Some(issued.code))
     }
 
@@ -940,7 +943,7 @@ impl Life {
             let issued = self.captured()?.command(world, host, "issue_code", [])?;
             bytes_of(&issued, "code")?
         } else {
-            let Some(code) = self.code_of_the_host(world, test)? else { return Ok(()) };
+            let Some(code) = self.code_of_the_host(world, test, name.as_bytes())? else { return Ok(()) };
             code
         };
         let device = new_device(world, test, &name, self.group.suite)?;
@@ -956,10 +959,21 @@ impl Life {
         step_ok(world, test, "api.md 7.2, format 8.2", call)
     }
 
+    /// Each admission request of a core host has the note kept with its code, whatever became of the host since.
+    fn has_its_notes(&mut self, world: &World, test: &str, requests: &[AdmissionRequest]) -> Result<(), Failure> {
+        if self.group.captured_host.is_some() || requests.is_empty() {
+            return Ok(());
+        }
+        has_the_notes(world, test, requests)?;
+        self.meet("notes that came back with an admission request");
+        Ok(())
+    }
+
     /// The group owner admits the devices whose requests the host holds, with permissions among all group
     /// members as before and between them and each new one.
     fn admission(&mut self, world: &mut World, test: &str) -> Result<(), Failure> {
         let requests = held_admission_requests(world, &self.group)?;
+        self.has_its_notes(world, test, &requests)?;
         let is_named = |key: &[u8]| {
             let named = self.group.members.iter().chain(&self.group.captured).chain(&self.removed);
             named.chain([&self.group.host]).any(|member| member.key == key)

@@ -43,6 +43,7 @@ pub const CPB_MAX_SHORT_CODE_WINDOW_SECONDS: u32 = 900;
 pub const CPB_MAX_SHORT_CODE_DIGITS: u32 = 11;
 pub const CPB_MAX_HASH_LENGTH: u32 = 64;
 pub const CPB_MAX_TRANSPORT_ADDRESS_LENGTH: u32 = 64;
+pub const CPB_MAX_CODE_NOTE_LENGTH: u32 = 80;
 pub const CPB_MIN_ENTROPY_LENGTH: u32 = 48;
 pub const CPB_MEMORY_ALIGNMENT: u32 = 16;
 pub const CPB_MILLISECONDS_PER_SECOND: u32 = 1000;
@@ -1827,6 +1828,7 @@ pub struct cpb_admission_request {
     pub device_key: cpb_bytes,
     pub proposed_display_name: cpb_bytes,
     pub code_number: cpb_bytes,
+    pub code_note: cpb_bytes,
 }
 
 impl Default for cpb_admission_request {

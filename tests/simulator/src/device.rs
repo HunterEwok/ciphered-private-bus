@@ -483,6 +483,17 @@ impl Device {
         self.powered.as_ref().map(|powered| powered.core).ok_or_else(|| format!("{} has no power", self.name))
     }
 
+    /// Whether the memory of the core holds `bytes` one after another, which are not none. The core holds nothing
+    /// outside it (api.md 3.1).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn memory_holds(&self, bytes: &[u8]) -> Result<bool, String> {
+        let powered = self.powered.as_ref().ok_or_else(|| format!("{} has no power", self.name))?;
+        Ok(powered.memory.holds(bytes))
+    }
+
     /// The bytes of memory the core lives in, as `cpb_core_memory_size` asked for them (api.md 3.1):
     /// the core holds nothing longer.
     ///

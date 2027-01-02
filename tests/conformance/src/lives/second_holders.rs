@@ -33,9 +33,9 @@ impl Life {
         if self.added >= MOST_ADDED {
             return Ok(());
         }
-        let Some(code) = self.code_of_the_host(world, test)? else { return Ok(()) };
+        let name = format!("later member {}", self.added.saturating_add(1));
+        let Some(code) = self.code_of_the_host(world, test, name.as_bytes())? else { return Ok(()) };
         self.added = self.added.saturating_add(1);
-        let name = format!("later member {}", self.added);
         let (device, holder) = device_with_held_key(world, test, &captured, &name, self.group.suite)?;
         let (key, reference) = (world.device_key(device)?, world.key_reference_of(device)?);
         self.arriving.push(Member { device, key, reference: reference.clone(), line: 0, name: name.clone().into() });

@@ -155,6 +155,7 @@ fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Resu
         world.issue_bootstrapping_code(device, CODE_VALID_SECONDS, None)?.0,
         world.accept_bootstrapping_code(device, CODE_VALID_SECONDS, &NOT_A_CODE)?.0,
         world.revoke_bootstrapping_code(device, NO_CODE_ID)?,
+        world.set_code_note(device, NO_CODE_ID, &NOT_A_CODE)?,
         world.enter_short_code(device, CODE_VALID_SECONDS, &digits)?.0,
         world.create_group(device, suite, &no_key, &no_key)?,
         world.take_group_copy(device, &NOT_A_COPY, NOT_A_COPY.len(), &no_key)?,

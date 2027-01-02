@@ -1,19 +1,126 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! What the tests of open bootstrapping codes share (api.md 7.2): as many codes as a host has room for, and
-//! the codes it reported closed.
+//! What the tests of open bootstrapping codes share (api.md 7.2): a code of each kind, as many codes as a host
+//! has room for, and the codes it reported closed.
 
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_code_close_reason, cpb_event_kind, cpb_status};
+use cpb_sys::{
+    CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_status,
+};
 
 use crate::Failure;
+use crate::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites};
 use crate::group::{CODE_VALID_SECONDS, step_ok};
+use crate::runs::run_suite;
 
 /// The open codes that the hosts of the tests have room for, at the most.
 pub const MOST_CODES: u32 = 40;
+
+/// The display name the new device proposes when it begins with a code.
+pub const PROPOSED_NAME: &[u8] = b"new device";
+
+/// Where a code the host holds open comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeSource {
+    /// The host issued it (`cpb_core_issue_bootstrapping_code`).
+    Host,
+    /// The host issued it for one new device, which it names (`cpb_core_issue_bootstrapping_code`).
+    HostForOneDevice,
+    /// The new device issued it and the host took it (`cpb_core_accept_bootstrapping_code`).
+    NewDevice,
+    /// A short code of the new device that a person typed on the host (`cpb_core_enter_short_code`).
+    Typed,
+}
+
+impl CodeSource {
+    /// Whether the host issued the code, which then names the Group of one epoch (format 8.1).
+    #[must_use]
+    pub const fn is_the_host(self) -> bool {
+        matches!(self, Self::Host | Self::HostForOneDevice)
+    }
+}
+
+/// A code the host holds open: its number there, and the code the new device begins with, none for
+/// a short code, whose registration the new device holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenCode {
+    /// Its number on the host.
+    pub code_id: u32,
+    /// The code itself, none for a short code.
+    pub code: Option<Vec<u8>>,
+}
+
+impl OpenCode {
+    /// Opens a code of `source` on `host` for `device`.
+    ///
+    /// # Errors
+    ///
+    /// A step did not give what the text says.
+    pub fn of(world: &mut World, test: &str, source: CodeSource, host: usize, device: usize) -> Result<Self, Failure> {
+        let (call, issued, code) = match source {
+            CodeSource::Host | CodeSource::HostForOneDevice => {
+                let named = world.key_reference_of(device)?;
+                let named = (source == CodeSource::HostForOneDevice).then_some(named.as_slice());
+                let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, named)?;
+                let code = issued.code.clone();
+                (call, issued, Some(code))
+            }
+            CodeSource::NewDevice => {
+                let (call, own_code) = world.issue_device_bootstrapping_code(device)?;
+                step_ok(world, test, "api.md 7.2", call)?;
+                let (call, issued) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &own_code)?;
+                (call, issued, Some(own_code))
+            }
+            CodeSource::Typed => {
+                let (call, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+                step_ok(world, test, "api.md 7.3", call)?;
+                let (call, issued) = world.enter_short_code(host, CODE_VALID_SECONDS, &digits)?;
+                (call, issued, None)
+            }
+        };
+        step_ok(world, test, "api.md 7.2, 7.3", call)?;
+        Ok(Self { code_id: issued.code_id, code })
+    }
+
+    /// `device` begins bootstrapping with the code.
+    ///
+    /// # Errors
+    ///
+    /// A step did not give what the text says.
+    pub fn begin(&self, world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+        let call = match &self.code {
+            Some(code) => world.start_bootstrapping(device, code, PROPOSED_NAME)?,
+            None => world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?,
+        };
+        step_ok(world, test, "api.md 7.2, 7.3", call)
+    }
+
+    /// The message of the new device that the host waits for once it has answered the first one
+    /// (format 8.4, 8.6).
+    #[must_use]
+    pub const fn awaited(&self) -> cpb_message_kind {
+        match self.code {
+            Some(_) => cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
+            None => cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+        }
+    }
+}
+
+/// A code of each source, with a cipher suite that has it.
+///
+/// # Errors
+///
+/// The library supports no suite.
+pub fn code_sources(test: &str) -> Result<Vec<(cpb_cipher_suite, CodeSource)>, Failure> {
+    let suite = run_suite(test)?;
+    let mut sources =
+        [CodeSource::Host, CodeSource::HostForOneDevice, CodeSource::NewDevice].map(|source| (suite, source)).to_vec();
+    sources.extend(short_code_suites().first().map(|suite| (*suite, CodeSource::Typed)));
+    Ok(sources)
+}
 
 /// The codes that `host` reported closed since `mark`, in the order it reported them: the number it gave
 /// each, and why it closed.

@@ -601,6 +601,8 @@ impl Captured {
                     device_key: bytes_of(request, "new_device_key")?,
                     proposed_display_name: bytes_of(request, "proposed_display_name")?,
                     code_number: bytes_of(request, "code_number")?,
+                    // The second implementation keeps no notes: they are a matter of the interface alone.
+                    code_note: Vec::new(),
                 })
             })
             .collect()

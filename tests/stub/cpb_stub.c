@@ -346,6 +346,10 @@ cpb_status cpb_core_revoke_bootstrapping_code(cpb_core * core, uint64_t now, uin
     (void)core; (void)now; (void)code_id; return CPB_STATUS_NOT_BUILT;
 }
 
+cpb_status cpb_core_set_code_note(cpb_core * core, uint32_t code_id, const uint8_t * note, size_t length) {
+    (void)core; (void)code_id; (void)note; (void)length; return CPB_STATUS_NOT_BUILT;
+}
+
 cpb_status cpb_core_create_group(cpb_core * core, cpb_cipher_suite cipher_suite, const uint8_t * confirming_key, size_t confirming_key_length, const uint8_t * recovery_key, size_t recovery_key_length) {
     (void)core; (void)cipher_suite; (void)confirming_key; (void)confirming_key_length; (void)recovery_key; (void)recovery_key_length; return CPB_STATUS_NOT_BUILT;
 }

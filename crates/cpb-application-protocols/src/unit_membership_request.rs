@@ -273,12 +273,16 @@ fn a_request_that_does_not_follow_the_specification_is_refused() {
         assert_eq!(refusal(&body, suite), None);
     }
     let convey = body_of(&convey_request());
-    for length in 0..convey.len() {
+    let (without_form, without_code) = (1, 2);
+    for length in without_code..convey.len() {
         assert_eq!(refusal(&convey[..length], suite), malformed, "{length}");
     }
+    // An operation or a form that is left out is none that the host knows (3.5).
+    for length in 0..=without_form {
+        assert_eq!(refusal(&convey[..length], suite), not_supported, "{length}");
+    }
     let short = |digits: &[u8]| [&[1, 2], digits].concat();
-    let cases: [(Vec<u8>, CipherSuite, Option<ErrorCode>); 11] = [
-        (vec![], suite, malformed),
+    let cases: [(Vec<u8>, CipherSuite, Option<ErrorCode>); 10] = [
         (vec![0], suite, not_supported),
         (vec![UNKNOWN_OPERATION], suite, not_supported),
         (vec![1, 0], suite, not_supported),
@@ -312,7 +316,7 @@ fn answering(limits: Limits) -> Bench {
 
 #[test]
 fn a_device_that_is_not_the_host_supports_no_request() {
-    let places = Limits { max_outgoing_messages: 8, max_request_records: 8, ..limits() };
+    let places = Limits { max_outgoing_messages: 9, max_request_records: 9, ..limits() };
     let mut bench = answering(places);
     let requests = [
         convey_request(),
@@ -321,6 +325,10 @@ fn a_device_that_is_not_the_host_supports_no_request() {
         request(READ_BY_ALL, BOOT, 1, &[ISSUE]),
         hex(LEAVE_REQUEST),
         request(UNKNOWN_BY_ALL, BOOT, 1, &[UNKNOWN_OPERATION]),
+        // It does not read the body, so one that is empty or ends early makes no difference.
+        request(EMPTY, BOOT, 1, &[]),
+        request(WITHOUT_FORM, BOOT, 1, &[1]),
+        request(WITHOUT_CODE, BOOT, 1, &[3]),
     ];
     for (message, transfer) in requests.iter().zip(1..) {
         bench.message(FIRST, transfer, MEMBERSHIP_REQUEST, message);
@@ -329,13 +337,33 @@ fn a_device_that_is_not_the_host_supports_no_request() {
     assert_eq!(bench.seen(), []);
     bench.protocols.advance(&mut bench.device, NOW);
     let refused = [CONVEY_EXCHANGE, SHORT_EXCHANGE, STATE_EXCHANGE, READ_BY_ALL, LEAVE_EXCHANGE, UNKNOWN_BY_ALL]
+        .into_iter()
+        .chain([EMPTY, WITHOUT_FORM, WITHOUT_CODE])
         .map(|exchange| error(exchange, ErrorCode::NOT_SUPPORTED, Some(LogCause::NotHost)));
-    assert_eq!(bench.sent(), refused);
-    assert_eq!(bench.causes(), [LogCause::NotHost; 6]);
+    assert_eq!(bench.sent(), refused.collect::<Vec<_>>());
+    assert_eq!(bench.causes(), [LogCause::NotHost; 9]);
+}
+
+#[test]
+fn the_host_does_not_support_a_request_without_an_operation() {
+    let mut bench = answering(limits());
+    bench.device.group.is_host = true;
+    let cause = LogCause::OperationNotSupported;
+    // It is of the mode at most once, so another copy gets the same answer.
+    for transfer in [1, 2] {
+        bench.message(FIRST, transfer, MEMBERSHIP_REQUEST, &request(EMPTY, BOOT, 1, &[]));
+        bench.protocols.advance(&mut bench.device, NOW);
+        assert_eq!(bench.sent(), [error(EMPTY, ErrorCode::NOT_SUPPORTED, Some(cause))]);
+    }
+    assert_eq!(bench.causes(), [cause]);
+    assert_eq!(bench.seen(), []);
 }
 
 const READ_BY_ALL: u32 = 70;
 const UNKNOWN_BY_ALL: u32 = 71;
+const EMPTY: u32 = 72;
+const WITHOUT_FORM: u32 = 73;
+const WITHOUT_CODE: u32 = 74;
 
 #[test]
 fn only_the_host_needs_a_place_for_a_request() {

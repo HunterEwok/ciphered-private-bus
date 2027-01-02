@@ -1664,7 +1664,7 @@ parameters = [
 name = "cpb_protocols_define_membership_request"
 group = "membership"
 returns = "cpb_protocols_status"
-description = "Defines Membership Request. The host needs a place for incoming messages (max_incoming_messages) and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none."
+description = "Defines Membership Request. The host needs a place for incoming messages (max_incoming_messages) and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none, and answer every request with CPB_EXCHANGE_ERROR_NOT_SUPPORTED, whatever its body is."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -1817,7 +1817,7 @@ parameters = [
 name = "cpb_membership_host_take_request"
 group = "membership"
 returns = "cpb_protocols_status"
-description = "Executes a request of Membership Request and answers it, at once or when its record is stored. Every error it answers with is in the log of the protocols. The application calls it once it has taken every event of the core. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol."
+description = "Executes a request of Membership Request and answers it, at once or when its record is stored. Every error it answers with is in the log of the protocols. The application calls it once it has taken every event of the core: until the event that tells how the earlier code of this group member ended, a request for another code is answered CPB_EXCHANGE_ERROR_BUSY. A device that is leaving is answered so if other devices have every place of max_members. A short code that is open already, from another group member or from a person at the host, is answered so too, and if this group member has a short code open, that one is closed first: the host keeps no digits, so it cannot tell whether the open code is the earlier one of this member. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol."
 parameters = [
   { name = "host", type = "cpb_membership_host *", description = "The host." },
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },

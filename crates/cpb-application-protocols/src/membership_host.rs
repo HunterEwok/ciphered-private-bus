@@ -445,6 +445,16 @@ impl<'m> MembershipHost<'m> {
     /// Executes a request of [`MEMBERSHIP_REQUEST`] and answers it, at once or when its record is stored. Every
     /// error it answers with is in the log of `protocols`.
     ///
+    /// The error `busy` can also mean that
+    ///
+    /// - the earlier code of this group member has just ended, and the event that tells how has not been given to
+    ///   [`Self::handle_event`] yet: the same request passes once it has;
+    /// - a device wants to leave while every place of the table of members is taken by another one.
+    ///
+    /// A short code that is open already, from another group member or from a person at the host, is refused with
+    /// `busy` too. If this group member itself has a short code open, that one is closed first: the host keeps no
+    /// digits, so it cannot tell whether the open code is the earlier one of this member.
+    ///
     /// # Errors
     ///
     /// [`Refusal::NotHeld`] for a request that has been answered or is none of this protocol.

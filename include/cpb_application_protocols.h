@@ -2960,8 +2960,9 @@ cpb_protocols_status cpb_protocols_get_application_data_state(
 
 /**
  * Defines Membership Request. The host needs a place for incoming messages (max_incoming_messages)
- * and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none. Not thread-safe:
- * call it for one object from one thread at a time.
+ * and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none, and answer every
+ * request with CPB_EXCHANGE_ERROR_NOT_SUPPORTED, whatever its body is. Not thread-safe: call it for
+ * one object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -3183,8 +3184,14 @@ cpb_protocols_status cpb_membership_host_handle_event(
 /**
  * Executes a request of Membership Request and answers it, at once or when its record is stored.
  * Every error it answers with is in the log of the protocols. The application calls it once it has
- * taken every event of the core. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered
- * or is none of this protocol. Not thread-safe: call it for one object from one thread at a time.
+ * taken every event of the core: until the event that tells how the earlier code of this group
+ * member ended, a request for another code is answered CPB_EXCHANGE_ERROR_BUSY. A device that is
+ * leaving is answered so if other devices have every place of max_members. A short code that is
+ * open already, from another group member or from a person at the host, is answered so too, and if
+ * this group member has a short code open, that one is closed first: the host keeps no digits, so
+ * it cannot tell whether the open code is the earlier one of this member.
+ * CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param host The host.
  * @param protocols The protocols.

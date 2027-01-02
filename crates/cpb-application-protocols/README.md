@@ -120,6 +120,8 @@ application
   origin of such a code is lost if the host loses power between the two records.
 - **One code at a time.** A group member has one code open. Another one closes it, and the host refuses
   another one with `busy` while a device that came with the first waits for the decision.
+  The host keeps no digits of a short code: if a member with an open short code conveys one that is open
+  from elsewhere, its own is closed, and the answer is `busy`.
 - **A member that is leaving** is suspended at once if the settings say so. `keep_member` lifts this when
   the group owner decides that the device stays.
 

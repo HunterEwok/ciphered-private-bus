@@ -29,8 +29,8 @@ A second set of tests checks an implementation of the
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
 | `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner with the owner keys, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
 | `vectors/format/` | message vectors, one file for each cipher suite | JSON, `vectors/schema.json` |
-| `tools/cpb_application_protocols.py`, `tools/cpb_object_transfer.py` | a second reader and writer of the messages of the application protocols, and of those of Object Transfer with application data | Python |
-| `tools/make_application_protocol_vectors.py`, `tools/make_object_transfer_vectors.py`, `vectors/application-protocols/` | the vectors of the application protocols | Python, JSON, `vectors/application-protocols-schema.json`, `vectors/object-transfer-schema.json` |
+| `tools/cpb_application_protocols.py`, `tools/cpb_object_transfer.py`, `tools/cpb_membership_request.py` | a second reader and writer of the messages of the application protocols, of those of Object Transfer with application data, and of those of Membership Request | Python |
+| `tools/make_application_protocol_vectors.py`, `tools/make_object_transfer_vectors.py`, `tools/make_membership_request_vectors.py`, `vectors/application-protocols/` | the vectors of the application protocols | Python, JSON, `vectors/application-protocols-schema.json`, `vectors/object-transfer-schema.json`, `vectors/membership-request-schema.json` |
 | `tools/cpb_crypto/` | the algorithms of the cipher suites | Python, on the libraries of `tools/requirements.txt` |
 | `tools/crypto_tests/` | the check of each algorithm against the vectors of its source | Python |
 | `tools/extract_source_vectors.py`, `vectors/sources/` | the vectors that the defining texts print, and a few key pairs of the published tests of the NIST ACVP server and of OpenSSL, copied from those texts by a program | Python, JSON |
@@ -208,7 +208,8 @@ cd tests && CPB_PYTHON=/tmp/cpb-crypto/bin/python CPB_LIBRARY_DIR=/tmp/cpb-stub 
 
 `tests/application-protocols/` checks an implementation of the
 [application protocols](../docs/spec/application-protocols.md), with
-[Object Transfer](../docs/spec/object-transfer.md), through `include/cpb_application_protocols.h`, over the core of the same library: one static library has the
+[Object Transfer](../docs/spec/object-transfer.md) and
+[Membership Request](../docs/spec/membership-request.md), through `include/cpb_application_protocols.h`, over the core of the same library: one static library has the
 functions of both headers. The simulator runs the devices, with the network, the time, the
 nonvolatile memory and the power failures of the tests of the bus, and the library of the protocols
 stands on the core of a device as an application puts it there. Beside such a device stands one that
@@ -233,8 +234,8 @@ packets lost, repeated and delivered late, new sessions, restarts and new group 
 judge compares what each side reports with what the other did: no request of the mode at most once is
 executed twice, a response is the one its responder gave, an exchange has one outcome, no notification
 is given twice, and no receipt calls a transfer complete whose last packet was never sent. `fuzz_messages.rs` changes the bytes of
-messages, and `fuzz_objects.rs` those of the requests and responses of Object Transfer and of application
-data, and the second reader of the tests says what a device has to do with each. All of them take their
+messages, `fuzz_objects.rs` those of the requests and responses of Object Transfer and of application
+data, and `fuzz_membership.rs` those of Membership Request and of the records of its host, and the second reader of the tests says what a device has to do with each. All of them take their
 number of inputs from `CPB_FUZZ_INPUTS` and their seed from `CPB_FUZZ_SEED`, or a fixed one without it, and
 a finding begins with the variables that repeat it, as one of the fuzzers of the bus does.
 
@@ -250,7 +251,8 @@ document; the others are written by hand in `tools/make_application_protocol_vec
 of `tools/cpb_application_protocols.py` must agree with every one before the file is written. The tests
 in Rust have a reader of their own, which has to agree too, and give each vector to the library. The
 vectors of Object Transfer are written and read in the same way by `tools/make_object_transfer_vectors.py`
-and `tools/cpb_object_transfer.py`.
+and `tools/cpb_object_transfer.py`, and those of Membership Request by
+`tools/make_membership_request_vectors.py` and `tools/cpb_membership_request.py`.
 
 A test that needs a library that works on the bus is marked
 `#[ignore = "needs an implementation of include/cpb_application_protocols.h"]`; the others run on the

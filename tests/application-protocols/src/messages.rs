@@ -96,6 +96,21 @@ impl ExchangeId {
     pub const fn new(boot_count: u32, exchange_number: u32) -> Self {
         Self { boot_count, exchange_number }
     }
+
+    /// Its bytes.
+    #[must_use]
+    pub fn write(self) -> Vec<u8> {
+        [self.boot_count.to_be_bytes(), self.exchange_number.to_be_bytes()].concat()
+    }
+
+    /// Reads one.
+    ///
+    /// # Errors
+    ///
+    /// Fewer bytes than it has are left.
+    pub fn read(reader: &mut Reader<'_>) -> Result<Self, String> {
+        Ok(Self::new(reader.number_u32()?, reader.number_u32()?))
+    }
 }
 
 impl fmt::Display for ExchangeId {

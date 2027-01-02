@@ -3,7 +3,8 @@
 Test vectors for an implementation of Ciphered Private Bus: byte strings and what the
 [message format](../docs/spec/format.md) and the
 [application protocols](../docs/spec/application-protocols.md), with
-[Object Transfer](../docs/spec/object-transfer.md), say an implementation does with them.
+[Object Transfer](../docs/spec/object-transfer.md) and
+[Membership Request](../docs/spec/membership-request.md), say an implementation does with them.
 Every file is JSON, those of the format one for each cipher suite, and names the section of the text
 behind each case. Byte strings are lowercase hexadecimal.
 
@@ -11,7 +12,7 @@ behind each case. Byte strings are lowercase hexadecimal.
 | --- | --- | --- |
 | `format/` | messages, packet contents and structures, and whether a receiver takes them, with the value it reads, or discards them, with the check of the [interface](../docs/spec/api.md), Appendix A.6 | `schema.json` |
 | `crypto/` | what the algorithms of a cipher suite give where the format uses them: the key schedule, references, binders, signatures, key encapsulation, packets and the exchange of the short bootstrapping code; and the owner key pairs that seeds determine ([interface](../docs/spec/api.md), Section 8.1) | `crypto-schema.json` |
-| `application-protocols/` | messages of the application protocols and what their receiver does with them, application data and object hashes | `application-protocols-schema.json` for `messages.json`, `object-transfer-schema.json` for `object-transfer.json` |
+| `application-protocols/` | messages of the application protocols and what their receiver does with them, application data and object hashes | `application-protocols-schema.json` for `messages.json`, `object-transfer-schema.json` for `object-transfer.json`, `membership-request-schema.json` for `membership-request.json` |
 | `sources/` | the examples that the texts defining the algorithms print (RFCs and drafts), each with the section it comes from, and key pairs from the published tests of the NIST ACVP server and of OpenSSL | none: one file for each text |
 
 A signature or an encapsulation in these files is an input to signature verification or `Decap`.
@@ -113,6 +114,13 @@ ignores the one it was sent (Section 3.9).
 - `application_data`: the bytes of application data (Section 6.1). With `accept` they are well formed and
   hold `value`; with `malformed` they are not.
 - `object_hashes`: the object hash of `content` (Section 2.3) in `cipher_suite`.
+
+`application-protocols/membership-request.json` holds the vectors of the application protocol
+[Membership Request](../docs/spec/membership-request.md): messages of protocol 0x0005, read as those of
+`messages.json` in a group of `cipher_suite`. `answers` is the operation of the request that a response or an
+error answers. The host allows the group member to bring new devices and has no code of it that awaits a
+decision, so that `not_supported` and `malformed_request` follow from the bytes alone (Section 3.5). A whole
+code is in `code` and the digits of a short one in `digits`.
 
 ## Cryptographic Vectors of the Bus
 

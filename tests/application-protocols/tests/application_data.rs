@@ -163,6 +163,8 @@ fn malformed_data() -> Vec<(String, Vec<u8>)> {
 /// Requirement: OS-041
 /// Requirement: OS-042
 /// Requirement: OL-036
+/// Requirement: OS-065
+/// Requirement: OS-066
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn malformed_application_data_are_refused() -> Result<(), Failure> {

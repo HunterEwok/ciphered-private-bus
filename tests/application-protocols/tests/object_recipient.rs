@@ -160,6 +160,16 @@ fn a_range_fills_its_data_packets() -> Result<(), Failure> {
             given == length && (packets == 0 || packets_of_range(given) == packets),
         )?;
     }
+    for (packets, length) in [(4_194_304, 4_294_967_279), (4_194_305, u32::MAX), (u32::MAX, u32::MAX)] {
+        let given = range_length(packets);
+        stand.check_object(
+            &["OS-027"],
+            "3.2, 5.1",
+            &format!("a range for {packets} data packets has {length} bytes: no length is above uint32"),
+            &given.to_string(),
+            given == length,
+        )?;
+    }
     let object = object_hash(&content_of(LENGTH))?;
     let mut reading = begin(&stand, &object, u64::MAX, None)?;
     for length in [0, LONGEST_RANGE + 1, u32::MAX] {
@@ -254,6 +264,8 @@ fn a_shorter_range_is_followed_by_the_rest() -> Result<(), Failure> {
 /// Requirement: OP-017
 /// Requirement: OS-014
 /// Requirement: OL-034
+/// Requirement: OS-061
+/// Requirement: OS-062
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_range_that_does_not_fit_is_not_understood() -> Result<(), Failure> {
@@ -655,7 +667,16 @@ fn stored_content_is_checked_as_a_whole() -> Result<(), Failure> {
         "5.3",
         "31 stored bytes of an object of 30 are not the object",
         &format!("{status:?}, {}", told_step(Some(&step))),
-        status != OK || brings_nothing(Some(&step), StepKind::CPB_OBJECT_READING_MISMATCH),
+        status == OK && brings_nothing(Some(&step), StepKind::CPB_OBJECT_READING_MISMATCH),
+    )?;
+    let mut reading = begin(&stand, &object, 30, None)?;
+    let (status, step) = reading.take_stored(&content_of(31))?;
+    stand.check_object(
+        &[],
+        "5.3",
+        "31 stored bytes are too many for a recipient that takes 30 of an object of unknown length",
+        &format!("{status:?}, {}", told_step(Some(&step))),
+        status == OK && brings_nothing(Some(&step), StepKind::CPB_OBJECT_READING_TOO_LONG) && step.object_length == 31,
     )?;
     stand.finish()
 }
@@ -829,6 +850,7 @@ fn an_offer_left_open_is_declined() -> Result<(), Failure> {
 /// Requirement: OL-007
 /// Requirement: OL-026
 /// Requirement: OL-033
+/// Requirement: OS-063
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_recipient_sends_the_result() -> Result<(), Failure> {

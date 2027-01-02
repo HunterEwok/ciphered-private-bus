@@ -54,6 +54,14 @@ impl Memory {
         self.layout.size()
     }
 
+    /// Whether the block holds `bytes` one after another, which are not none.
+    #[must_use]
+    pub fn holds(&self, bytes: &[u8]) -> bool {
+        // SAFETY: the block holds `size` bytes, all of which were written when it was new.
+        let block = unsafe { std::slice::from_raw_parts(self.pointer.as_ptr(), self.layout.size()) };
+        !bytes.is_empty() && block.windows(bytes.len()).any(|window| window == bytes)
+    }
+
     /// The bytes the library wrote that are not zero, as `cpb_core_wipe` must leave none but for its
     /// mark (api.md 3.4). Bytes that still hold what the block held when new are not the library's.
     #[must_use]

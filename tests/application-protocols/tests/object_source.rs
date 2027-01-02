@@ -198,6 +198,7 @@ fn an_object_not_held_looks_as_one_not_given() -> Result<(), Failure> {
 /// Requirement: OS-002
 /// Requirement: OS-019
 /// Requirement: OL-010
+/// Requirement: OS-060
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_request_cut_short_is_malformed() -> Result<(), Failure> {
@@ -408,6 +409,7 @@ fn a_source_sends_what_the_object_has() -> Result<(), Failure> {
 /// Requirement: OL-011
 /// Requirement: OL-029
 /// Requirement: OL-030
+/// Requirement: OS-064
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_body_is_looked_at_once_there_is_a_place() -> Result<(), Failure> {

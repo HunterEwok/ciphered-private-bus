@@ -6,7 +6,8 @@
 # protocols one in tests/application-protocols.toml, tests/object-transfer.toml or
 # tests/membership-request.toml; that every property and run of the models of the bus has its row in
 # tests/model.toml; that the message vectors are what tools/make_vectors.py,
-# tools/make_application_protocol_vectors.py and tools/make_object_transfer_vectors.py write; that every algorithm of the cipher suites in
+# tools/make_application_protocol_vectors.py, tools/make_object_transfer_vectors.py and
+# tools/make_membership_request_vectors.py write; that every algorithm of the cipher suites in
 # tools/cpb_crypto passes the vectors of its defining text and of the published collections; that
 # the cryptographic vectors of the bus are what tools/make_crypto_vectors.py writes; and that the
 # simulator and the tests of the bus and of the application protocols build and run on the stub library.
@@ -68,6 +69,7 @@ jobs:
         run: |
           python3 tools/make_application_protocol_vectors.py --check
           "$RUNNER_TEMP/crypto/bin/python" tools/make_object_transfer_vectors.py --check
+          python3 tools/make_membership_request_vectors.py --check
       - name: Install the validator
         run: |
           python3 -m venv "$RUNNER_TEMP/vectors"
@@ -86,6 +88,9 @@ jobs:
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --check-metaschema vectors/object-transfer-schema.json
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --schemafile \
             vectors/object-transfer-schema.json vectors/application-protocols/object-transfer.json
+          "$RUNNER_TEMP/vectors/bin/check-jsonschema" --check-metaschema vectors/membership-request-schema.json
+          "$RUNNER_TEMP/vectors/bin/check-jsonschema" --schemafile \
+            vectors/membership-request-schema.json vectors/application-protocols/membership-request.json
 
   crypto:
     name: crypto

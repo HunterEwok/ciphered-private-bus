@@ -109,7 +109,9 @@ OBJECT_TRANSFER = Specification(
         r"|no entry changes|does not hold the application data|No offer and no result|the device holds"
         r"|Otherwise the device sends|can ask another|Whoever sends the data|waits a random time"
         r"|which of three cases|does not read it from|reports the malformed data|uses the entry with its own name"
-        r"|has approved nothing|16 bytes longer|ApplicationData is 34 bytes|are one data packet long)"
+        r"|has approved nothing|16 bytes longer|ApplicationData is 34 bytes|are one data packet long"
+        r"|An offer whose|every other response|states nothing|that has a body|no room to take"
+        r"|any other byte|checks no more)"
     ),
     rule_sections=range(2, 8),
     table_sections=("3.1", "3.3", "3.4", "4", "5.1", "6.4", "7.2", "7.3", "8", "B"),
@@ -137,7 +139,8 @@ MEMBERSHIP_REQUEST = Specification(
         r"|holds at most one code|closes the earlier one|the error is `busy`|requester has to last"
         r"|changes neither count|executes it at most once|sends `leave` when|still suspend it|cannot leave with"
         r"|without the device removes it|suspends it anew|forgets the request|sends nothing about|hold the device for"
-        r"|does not hold the requests|receive limit for this protocol)"
+        r"|does not hold the requests|receive limit for this protocol"
+        r"|is always allowed is said|no room to take|the first that holds|without reading the body)"
     ),
     rule_sections=range(2, 8),
     table_sections=("3.3", "3.5", "6.1", "6.2", "7", "B"),

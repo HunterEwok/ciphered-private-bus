@@ -1,0 +1,336 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/HunterEwok/ciphered-private-bus/vectors/membership-request-schema.json",
+ "title": "Vectors of the application protocol Membership Request of Ciphered Private Bus",
+ "description": "The vectors of docs/spec/membership-request.md: messages and what a receiver does with them. Written by tools/make_membership_request_vectors.py.",
+ "type": "object",
+ "required": [
+  "$schema",
+  "messages"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "$schema": {
+   "const": "../membership-request-schema.json"
+  },
+  "messages": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "$ref": "#/$defs/message_vector"
+   }
+  }
+ },
+ "$defs": {
+  "hex": {
+   "type": "string",
+   "pattern": "^([0-9a-f]{2})*$"
+  },
+  "code": {
+   "description": "A whole bootstrapping code (format.md 8.1).",
+   "type": "string",
+   "pattern": "^([0-9a-f]{2}){71,}$"
+  },
+  "operation": {
+   "description": "MembershipOperation (Section 9.1).",
+   "enum": [
+    "convey_code",
+    "issue_code",
+    "code_state",
+    "leave"
+   ]
+  },
+  "exchange": {
+   "description": "ExchangeId of the form.",
+   "type": "object",
+   "required": [
+    "boot_count",
+    "exchange_number"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "boot_count": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    },
+    "exchange_number": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    }
+   }
+  },
+  "request_body": {
+   "oneOf": [
+    {
+     "description": "ConveyCodeRequestBody with a code of a new device (Section 3.1).",
+     "type": "object",
+     "required": [
+      "operation",
+      "form",
+      "code"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "operation": {
+       "const": "convey_code"
+      },
+      "form": {
+       "const": "device_code"
+      },
+      "code": {
+       "$ref": "#/$defs/code"
+      }
+     }
+    },
+    {
+     "description": "ConveyCodeRequestBody with a short code (Section 3.1).",
+     "type": "object",
+     "required": [
+      "operation",
+      "form",
+      "digits"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "operation": {
+       "const": "convey_code"
+      },
+      "form": {
+       "const": "short_code"
+      },
+      "digits": {
+       "type": "string",
+       "pattern": "^([0-9]{8}|[0-9]{11})$"
+      }
+     }
+    },
+    {
+     "description": "CodeStateRequestBody (Section 3.3).",
+     "type": "object",
+     "required": [
+      "operation",
+      "code"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "operation": {
+       "const": "code_state"
+      },
+      "code": {
+       "$ref": "#/$defs/exchange"
+      }
+     }
+    },
+    {
+     "description": "IssueCodeRequestBody and LeaveRequestBody (Sections 3.2 and 3.4).",
+     "type": "object",
+     "required": [
+      "operation"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "operation": {
+       "enum": [
+        "issue_code",
+        "leave"
+       ]
+      }
+     }
+    }
+   ]
+  },
+  "response_body": {
+   "oneOf": [
+    {
+     "description": "IssueCodeResponseBody (Section 3.2).",
+     "type": "object",
+     "required": [
+      "code"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "code": {
+       "$ref": "#/$defs/code"
+      }
+     }
+    },
+    {
+     "description": "CodeStateResponseBody (Section 3.3); a state that is not assigned is read as unknown.",
+     "type": "object",
+     "required": [
+      "state"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "state": {
+       "enum": [
+        "open",
+        "awaiting_decision",
+        "admitted",
+        "refused",
+        "expired",
+        "checks_failed",
+        "revoked",
+        "unknown"
+       ]
+      }
+     }
+    },
+    {
+     "description": "The empty body of the response to convey_code and to leave.",
+     "const": ""
+    }
+   ]
+  },
+  "value": {
+   "oneOf": [
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "responder_boot_count",
+      "max_response_length",
+      "body"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "request"
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "responder_boot_count": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 4294967295
+      },
+      "max_response_length": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 4294967295
+      },
+      "body": {
+       "$ref": "#/$defs/request_body"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "body"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "response"
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "body": {
+       "$ref": "#/$defs/response_body"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "code",
+      "diagnostic"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "error"
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "code": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 65535
+      },
+      "diagnostic": {
+       "type": "string",
+       "maxLength": 255
+      }
+     }
+    }
+   ]
+  },
+  "message_vector": {
+   "type": "object",
+   "required": [
+    "id",
+    "section",
+    "cipher_suite",
+    "bytes",
+    "outcome"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z0-9.-]+$"
+    },
+    "section": {
+     "description": "The section of docs/spec/membership-request.md the case follows from.",
+     "type": "string",
+     "pattern": "^([0-9]+|A)(\\.[0-9]+)?$"
+    },
+    "cipher_suite": {
+     "description": "The cipher suite of the group, with which the message is read.",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 65535
+    },
+    "answers": {
+     "description": "The operation of the request that a response or an error answers.",
+     "$ref": "#/$defs/operation"
+    },
+    "bytes": {
+     "$ref": "#/$defs/hex"
+    },
+    "outcome": {
+     "description": "accept: the receiver takes the message and reads value. discard: it discards the message without an answer. not_supported, malformed_request: the host answers with this error (Section 3.5). response_not_understood: this is the outcome of the exchange.",
+     "enum": [
+      "accept",
+      "discard",
+      "not_supported",
+      "malformed_request",
+      "response_not_understood"
+     ]
+    },
+    "value": {
+     "$ref": "#/$defs/value"
+    }
+   },
+   "if": {
+    "properties": {
+     "outcome": {
+      "const": "accept"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "value"
+    ]
+   },
+   "else": {
+    "properties": {
+     "value": false
+    }
+   }
+  }
+ }
+}

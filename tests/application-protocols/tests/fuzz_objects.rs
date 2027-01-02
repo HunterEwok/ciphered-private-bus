@@ -229,6 +229,9 @@ fn ask(stand: &mut Stand, question: Question, content: &[u8]) -> Result<(Exchang
 /// Requirement: OS-036
 /// Requirement: OL-033
 /// Requirement: OL-034
+/// Requirement: OS-061
+/// Requirement: OS-062
+/// Requirement: OS-063
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn fuzz_responses_about_objects() -> Result<(), Failure> {

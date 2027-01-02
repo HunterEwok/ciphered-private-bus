@@ -593,6 +593,48 @@ section = "7.3"
 phrase = "Requests of this protocol are one data packet long, and a recipient takes responses of the largest `max_response_length` it sends, so a recipient sets the limit to that number and a device that is only a source to one."
 tests = ["tests/application-protocols/tests/application_data.rs::the_longest_data_come_in_one_response", "tests/application-protocols/tests/object_recipient.rs::a_long_range_comes_in_one_response", "tests/application-protocols/tests/object_source.rs::a_request_of_two_packets_is_too_long"]
 
+[[statement]]
+id = "OS-060"
+section = "3.1"
+phrase = "An offer whose `name` is not UTF-8, or whose `media_type` has a byte that is not ASCII, does not follow this section."
+tests = ["tests/application-protocols/tests/object_source.rs::a_request_cut_short_is_malformed"]
+
+[[statement]]
+id = "OS-061"
+section = "3.2"
+phrase = "So has every other response that does not follow this section: one whose `object_length` is below the `offset` of the request, for which the source has the error `range_not_satisfiable`, and one whose `data` is empty although `offset` is below `object_length`."
+tests = ["tests/application-protocols/tests/fuzz_objects.rs::fuzz_responses_about_objects", "tests/application-protocols/tests/object_recipient.rs::a_range_that_does_not_fit_is_not_understood"]
+
+[[statement]]
+id = "OS-062"
+section = "3.2"
+phrase = "Such a response states nothing: the recipient does not compare its `object_length` with the lengths it has (Section 5.3)."
+tests = ["tests/application-protocols/tests/fuzz_objects.rs::fuzz_responses_about_objects", "tests/application-protocols/tests/object_recipient.rs::a_range_that_does_not_fit_is_not_understood"]
+
+[[statement]]
+id = "OS-063"
+section = "3.3"
+phrase = "A response to `result` that has a body has the outcome \"response not understood\"."
+tests = ["tests/application-protocols/tests/fuzz_objects.rs::fuzz_responses_about_objects", "tests/application-protocols/tests/object_recipient.rs::a_recipient_sends_the_result"]
+
+[[statement]]
+id = "OS-064"
+section = "4"
+phrase = "The table is for a request that the source has taken as the form says ([APPLICATION-PROTOCOLS], Section 3.6): a source that has no room to take a request answers `busy` there, without looking at its body."
+tests = ["tests/application-protocols/tests/object_source.rs::a_body_is_looked_at_once_there_is_a_place"]
+
+[[statement]]
+id = "OS-065"
+section = "6.1"
+phrase = "ApplicationData with a name that has any other byte is malformed."
+tests = ["tests/application-protocols/tests/application_data.rs::malformed_application_data_are_refused"]
+
+[[statement]]
+id = "OS-066"
+section = "6.1"
+phrase = "A device that reads the data checks no more of a name than its bytes."
+tests = ["tests/application-protocols/tests/application_data.rs::malformed_application_data_are_refused"]
+
 [[table_row]]
 id = "OL-001"
 section = "3.1"

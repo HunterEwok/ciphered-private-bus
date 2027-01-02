@@ -598,6 +598,14 @@ party = "application"
 tests = []
 outside = "a requirement on the application, not on the core: the simulator, which is the application of the tests, keeps it"
 
+[[keyword]]
+id = "A-021"
+document = "api"
+section = "7.2"
+phrase = "When a new device is bootstrapped with the code, the core MUST write the note in the record of its admission request, from the first write of that record on, and MUST NOT send the note to any device."
+party = "core"
+tests = ["tests/conformance/tests/code_notes.rs::a_note_comes_back_with_the_admission_request", "tests/conformance/tests/code_notes.rs::a_note_is_in_the_first_record_of_the_request", "tests/conformance/tests/code_notes.rs::a_note_goes_to_no_device"]
+
 [[receiver_check]]
 id = "R-001"
 section = "3.2"

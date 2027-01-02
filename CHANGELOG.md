@@ -13,6 +13,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   code. The core writes the note into the record of the admission request made with the code and gives it back
   with the request, also after a restart, so a loss of power cannot leave a new device that waits for the group
   owner without it. The record of an admission request has a new form; one of an earlier version is still read.
+  The host of Membership Request keeps there which group member brought a code; `cpb_read_code_note` reads it.
 - The application protocols Object Transfer (0x0004) and Membership Request (0x0005) in the crate
   `ciphered-private-bus-protocols` and in its C interface, `cpb_application_protocols.h`. A device offers an object,
   another reads it in ranges and checks it against its hash; the application data of a group are read and written

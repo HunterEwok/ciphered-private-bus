@@ -320,7 +320,7 @@ fn event_fields(event: Event, state_version: u64, struct_size: u32, lent: EventL
 /// An event as the library writes it, and its bytes, each written.
 fn event_written(event: Event, state_version: u64, struct_size: u32, lent: EventLent<'_>) -> (EventFields, Vec<u8>) {
     // SAFETY: the check gives a structure of the test, aligned and of its whole size.
-    written_whole(|out| unsafe { write_event(out, event, state_version, struct_size, lent) })
+    written_whole(|out| unsafe { write_event(out, &event, state_version, struct_size, lent) })
 }
 
 /// The description of a log record, through the interface.

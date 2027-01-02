@@ -57,7 +57,7 @@ impl Node<'_> {
     /// The kinds of the events the node reported since this was last asked, oldest first.
     pub(super) fn event_kinds(&mut self) -> Vec<u32> {
         self.take_events();
-        self.events.drain(..).map(Event::kind).collect()
+        self.events.drain(..).map(|event| event.kind()).collect()
     }
 
     /// Moves the events of the core into [`Node::events`], as an application polls them.

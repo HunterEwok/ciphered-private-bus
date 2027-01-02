@@ -233,7 +233,7 @@ fn a_transfer_goes_from_one_member_to_another_and_ends_with_its_last_packet() {
     assert_eq!(settle(&mut nodes), []);
     let incoming = TransferId { device: first, direction: Direction::Incoming, transfer_number: number };
     let (events, payloads) = events_of(&mut nodes, SECOND);
-    let kinds: Vec<u32> = events.iter().map(|event| event.kind()).collect();
+    let kinds: Vec<u32> = events.iter().map(Event::kind).collect();
     assert_eq!(kinds, [EVENT_KIND_TRANSFER_OPENED, EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_PACKET_ACCEPTED]);
     assert_eq!(
         events[0],
@@ -1182,7 +1182,7 @@ fn a_suspended_member_takes_the_transfers_of_the_host_and_of_another_member() {
         give_setup(&mut nodes, from, SECOND, MIN_PACKET_NUMBER).unwrap();
         give_only_packet(&mut nodes, from, SECOND, MIN_PACKET_NUMBER).unwrap();
         let (events, _) = events_of(&mut nodes, SECOND);
-        let kinds: Vec<u32> = events.iter().map(|event| event.kind()).collect();
+        let kinds: Vec<u32> = events.iter().map(Event::kind).collect();
         assert_eq!(kinds, [EVENT_KIND_TRANSFER_OPENED, EVENT_KIND_PACKET_ACCEPTED]);
     }
 }

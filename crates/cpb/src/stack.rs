@@ -14,10 +14,14 @@
 //! fails where the work of a call may use more than is erased after it. The erasing takes as much stack as it
 //! erases, so each number is less than the stack that the application is told to give (`api.md` 2.7).
 //!
-//! The erasing is as thorough as a library can make it, not more: it reaches neither the registers of the
-//! processor nor the stack above the call, which belongs to the application. A build of another profile than
-//! `release` and `microcontroller`, such as one that compiles a crate in several pieces (`codegen-units`), or for a
-//! processor that is not measured, may use more stack than the numbers say, and keep what lies deeper.
+//! The registers of the processor are overwritten before the stack, as far as code without assembly can do it:
+//! later code would else write parts of secrets from them to the stack again.
+//!
+//! The erasing is as thorough as a library can make it, not more: it reaches neither what an interrupt or the
+//! operating system saved of the registers and the stack, nor the stack above the call, which belongs to the
+//! application. A build of another profile than `release` and `microcontroller`, such as one that compiles a crate
+//! in several pieces (`codegen-units`), or for a processor that is not measured, may use more stack than the
+//! numbers say, and keep what lies deeper.
 
 use zeroize::zeroize_stack;
 
@@ -196,10 +200,56 @@ fn apart<T>(work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// Holds a number for each of some names at once, each in a register of its own as long as there are any. All are
+/// `$zero`, which the compiler does not know.
+macro_rules! hold_in_registers {
+    ($zero:expr, $add:path) => {
+        // Processors with 16 registers of a kind, and those with 32.
+        #[cfg(any(target_arch = "x86_64", target_arch = "x86", target_arch = "arm"))]
+        hold_in_registers!($zero, $add, [
+            north east south west spring summer autumn winter red orange yellow green blue violet white black
+        ]);
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "x86", target_arch = "arm")))]
+        hold_in_registers!($zero, $add, [
+            north east south west spring summer autumn winter red orange yellow green blue violet white black one two
+            three four five six seven eight nine ten eleven twelve iron copper silver gold
+        ]);
+    };
+    ($zero:expr, $add:path, [$($name:ident)+]) => {{
+        $(let mut $name = $zero;)+
+        let mut sum = $zero;
+        for _ in 0..core::hint::black_box(1_u8) {
+            $(
+                sum = $add($name, sum);
+                $name = sum;
+            )+
+        }
+        core::hint::black_box([$($name),+]);
+    }};
+}
+
+/// Overwrites the registers that a function need not keep for its caller. The work before it left parts of its secrets
+/// there, and later code may write them to the stack: where the value of some bytes does not matter, as in a part of a
+/// value that its kind does not use, the compiler takes what a register holds. More numbers are held at once than there
+/// are registers.
+#[inline(never)]
+fn overwrite_registers() {
+    let word = core::hint::black_box(0_usize);
+    hold_in_registers!(word, usize::wrapping_add);
+    // A number read from memory clears the rest of its vector register. A microcontroller is left alone: a task there may be
+    // forbidden to use the registers of such numbers, and the library holds no secret in them.
+    #[cfg(any(target_feature = "sse2", target_feature = "neon"))]
+    {
+        let number = core::hint::black_box(0.0_f32);
+        hold_in_registers!(number, core::ops::Add::add);
+    }
+}
+
 /// Does `work` and erases all the stack that the work of a call with `suite` can have used.
 #[inline]
 pub(crate) fn with_all_erased<T>(suite: CipherSuite, work: impl FnOnce() -> T) -> T {
     let result = apart(work);
+    overwrite_registers();
     of_suite!(suite, SUITE => zeroize_stack::<{ erased_after_call(SUITE) }>());
     result
 }
@@ -213,6 +263,7 @@ pub(crate) fn with_all_erased_after_secrets<T>(suite: CipherSuite, work: impl Fn
     #[cfg(test)]
     unit_watch::check(left);
     if left == LeftOnStack::Secrets {
+        overwrite_registers();
         of_suite!(suite, SUITE => zeroize_stack::<{ erased_after_call(SUITE) }>());
     }
     result
@@ -224,6 +275,7 @@ pub(crate) fn with_packet_work_erased<T>(suite: CipherSuite, work: impl FnOnce()
     #[cfg(test)]
     let worked_before = unit_watch::has_worked();
     let result = apart(work);
+    overwrite_registers();
     of_suite!(suite, SUITE => zeroize_stack::<{ deepest_with(&PACKETS, SUITE) }>());
     #[cfg(test)]
     unit_watch::set(worked_before);
@@ -237,6 +289,7 @@ pub(crate) fn with_lending_erased<T>(work: impl FnOnce() -> T) -> T {
     #[cfg(test)]
     let worked_before = unit_watch::has_worked();
     let result = apart(work);
+    overwrite_registers();
     zeroize_stack::<{ deepest(&LENDINGS, None) }>();
     #[cfg(test)]
     unit_watch::set(worked_before);

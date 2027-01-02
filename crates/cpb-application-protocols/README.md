@@ -33,7 +33,6 @@ It prints each step and, from the command on, each message that anybody on the w
    camera: has the approved state of the group
    messages sent: camera 1 (174 bytes), phone 0 (0 bytes)
 2. The camera issues a code, which reaches the phone outside the bus, for example as a QR code.
-   messages sent: camera 0 (0 bytes), phone 0 (0 bytes)
 3. The phone asks to join with the code of 172 bytes.
    camera: a new device waits for the owner
    camera: the session with the other device has begun
@@ -44,35 +43,35 @@ It prints each step and, from the command on, each message that anybody on the w
    phone: has the approved state of the group
    messages sent: camera 5 (1571 bytes), phone 5 (851 bytes)
 5. The phone sends the command "take a picture".
-   phone  -> camera   50 bytes, encrypted: ..[e8, bb, 73, c8, 70, 32, 05, fc, eb, 08, 5e, 43]
-   phone  -> camera   80 bytes, encrypted: ..[ca, 95, 6b, 33, 42, f3, 8e, 39, f7, 7c, b9, 29]
+   phone  -> camera   50 bytes, encrypted: ..9a290ccc892f9f0ea64ec05e
+   phone  -> camera   80 bytes, encrypted: ..a9da6884d67929e1d8fc1879
    camera: got the command "take a picture"
-   camera -> phone    50 bytes, encrypted: ..[76, 3d, 0d, aa, 29, cb, ee, ca, c1, 50, 99, db]
-   camera -> phone    50 bytes, encrypted: ..[a0, a5, 22, d4, 83, 24, e4, 5d, 59, ce, c5, 44]
-   camera -> phone    71 bytes, encrypted: ..[0a, 7a, 3f, 6a, fb, a0, cf, bd, a7, 5b, 3d, 6f]
-   camera -> phone   131 bytes, encrypted: ..[6c, 55, 35, 88, 20, c8, 7d, ad, d1, 77, 1e, 70]
+   camera -> phone    50 bytes, encrypted: ..08b2aa48ed5eef867256b0d3
+   camera -> phone    50 bytes, encrypted: ..86f02022432eb2b6b2e1dd1a
+   camera -> phone    71 bytes, encrypted: ..f77e77f5bd29ff12f634dc56
+   camera -> phone   131 bytes, encrypted: ..61680fedf13fbe57f690d0dd
    phone: the answer is "picture taken"
    phone: is offered "picture.raw" of 3000 bytes
-   phone  -> camera   50 bytes, encrypted: ..[6c, f1, b1, d2, 0d, 96, e9, 84, c3, 9b, d8, 3e]
-   phone  -> camera   50 bytes, encrypted: ..[e0, f6, 33, 75, c6, 1c, 14, 84, 07, 1f, 86, c7]
-   phone  -> camera   59 bytes, encrypted: ..[73, ec, c2, da, 22, 61, a8, da, 16, 97, 17, 46]
-   phone  -> camera  111 bytes, encrypted: ..[e2, a8, 58, 5d, cc, b9, 67, 47, 21, 3c, 3a, ce]
-   camera -> phone    50 bytes, encrypted: ..[ab, d2, e6, 41, 69, 2d, 35, d1, 4c, cd, 43, 66]
-   camera -> phone  1073 bytes, encrypted: ..[e6, 09, fa, 19, db, 32, fd, 80, 1a, f0, 09, 82]
-   phone  -> camera   50 bytes, encrypted: ..[47, 7d, 75, aa, af, ad, 96, e4, 82, 1f, b3, 7f]
-   phone  -> camera  111 bytes, encrypted: ..[5e, 70, b3, 0e, 97, 5d, b4, 2d, 30, 8a, 08, e0]
-   camera -> phone    50 bytes, encrypted: ..[f2, 50, 12, e5, cf, 56, 01, 63, 7d, 48, 40, bc]
-   camera -> phone  1073 bytes, encrypted: ..[ac, 2c, 29, 57, 51, 76, 3a, 20, a3, 79, 35, 7e]
-   phone  -> camera   50 bytes, encrypted: ..[86, a8, 10, 70, a3, f9, 2e, f0, 2f, b3, 82, 02]
-   phone  -> camera  111 bytes, encrypted: ..[f5, fd, 1c, e0, 6b, 3a, 1d, 85, 6e, 33, b1, 5f]
-   camera -> phone    50 bytes, encrypted: ..[f6, 22, 57, f6, f8, 5f, 50, 01, d6, ac, fc, fa]
-   camera -> phone  1052 bytes, encrypted: ..[ff, 18, 98, f8, e3, 97, 26, 1f, 47, 76, 5d, a3]
+   phone  -> camera   50 bytes, encrypted: ..7614409eebffe7e31b6d4919
+   phone  -> camera   50 bytes, encrypted: ..f52de07efe8bc4f0dd1c37a7
+   phone  -> camera   59 bytes, encrypted: ..4456c740b65383c1ed89c524
+   phone  -> camera  111 bytes, encrypted: ..0a0ecf24d0782dfcbca20677
+   camera -> phone    50 bytes, encrypted: ..a0542e53eabb339867d64ed3
+   camera -> phone  1073 bytes, encrypted: ..0b313f098d23be4e99c2f757
+   phone  -> camera   50 bytes, encrypted: ..dd491dd982520b46ef5e8e9b
+   phone  -> camera  111 bytes, encrypted: ..4716e71aa2057f4f0436be27
+   camera -> phone    50 bytes, encrypted: ..4cb8d534b1e40ec8f87fb769
+   camera -> phone  1073 bytes, encrypted: ..e913388f7c8bb5168ccf5706
+   phone  -> camera   50 bytes, encrypted: ..af9770deb3a5837580367453
+   phone  -> camera  111 bytes, encrypted: ..69cda3dc5c5be2fbb8eaa01e
+   camera -> phone    50 bytes, encrypted: ..5491e38ab54031e3be609097
+   camera -> phone  1052 bytes, encrypted: ..b84559356a61581988f680ce
    phone: has the whole picture of 3000 bytes
-   phone  -> camera   50 bytes, encrypted: ..[23, 24, af, 2b, a8, 7a, e8, 5c, 96, fb, 98, 27]
-   phone  -> camera  100 bytes, encrypted: ..[53, dc, dd, 8a, ad, 4b, 10, 3f, 81, f1, d4, 65]
-   camera: the phone says of the picture: Stored
-   camera -> phone    50 bytes, encrypted: ..[72, f4, c5, 36, 19, da, 87, 69, aa, f4, c7, 27]
-   camera -> phone    58 bytes, encrypted: ..[37, 97, 57, 58, 31, 6a, 8d, 8e, f9, fc, 47, 19]
+   phone  -> camera   50 bytes, encrypted: ..12298e124fe658e10f10ca53
+   phone  -> camera  100 bytes, encrypted: ..2cd90acdf2acc676d7fc4dbd
+   camera: the phone says that it stored the picture
+   camera -> phone    50 bytes, encrypted: ..f142951642849b0425191af2
+   camera -> phone    58 bytes, encrypted: ..2cf39253f30fac0f30ec61dc
    messages sent: camera 12 (3758 bytes), phone 12 (872 bytes)
 No message on the way held the command, its answer or a piece of the picture in clear.
 ```

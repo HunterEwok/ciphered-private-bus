@@ -106,7 +106,9 @@ fn run() -> Result<(), Failure> {
 fn work(camera: &mut Device, phone: &mut Device, shows_each: bool) -> Result<(), Failure> {
     while camera.work()? | phone.work()? | carry(camera, phone, shows_each)? | carry(phone, camera, shows_each)? {}
     let [camera, phone] = [camera, phone].map(|device| core::mem::take(&mut device.sent));
-    println!("   messages sent: camera {} ({} bytes), phone {} ({} bytes)", camera.0, camera.1, phone.0, phone.1);
+    if camera.0 > 0 || phone.0 > 0 {
+        println!("   messages sent: camera {} ({} bytes), phone {} ({} bytes)", camera.0, camera.1, phone.0, phone.1);
+    }
     Ok(())
 }
 
@@ -123,7 +125,8 @@ fn carry(from: &mut Device, to: &mut Device, shows_each: bool) -> Result<bool, F
         // Before the encrypted bytes is the header, and behind them the authentication tag.
         let sealed = message.split_last_chunk::<TAG_LENGTH>().and_then(|(sealed, _)| sealed.last_chunk::<SHOWN>());
         if let (true, Some(end)) = (shows_each, sealed) {
-            println!("   {:<6} -> {:<6} {length:>4} bytes, encrypted: ..{end:02x?}", from.name, to.name);
+            let end = end.iter().fold(String::new(), |text, byte| format!("{text}{byte:02x}"));
+            println!("   {:<6} -> {:<6} {length:>4} bytes, encrypted: ..{end}", from.name, to.name);
         }
         // An address is whatever the application can send an answer to. Here there is only one.
         let address = TransportAddress::new(b"memory").ok_or_else(|| refused(to.name, "use an address", "memory"))?;
@@ -566,8 +569,11 @@ impl Device {
             }
             ObjectRequest::Result { .. } => {
                 let (_, result) = self.protocols.take_object_result(&mut self.core, now, request)?;
-                println!("   {}: the phone says of the picture: {result:?}", self.name);
                 self.is_picture_stored = result == ObjectResult::Stored;
+                match result {
+                    ObjectResult::Stored => println!("   {}: the phone says that it stored the picture", self.name),
+                    other => println!("   {}: the phone did not store the picture: {other:?}", self.name),
+                }
                 Ok(())
             }
         }

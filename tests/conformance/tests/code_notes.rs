@@ -372,7 +372,7 @@ fn only_an_open_code_takes_a_note() -> Result<(), Failure> {
             let status = bench.world.set_code_note(host, code_id, &late)?.status;
             let is_open = closed == Closed::OwnerKeyUpdated && !case.1.is_the_host();
             if is_open {
-                // A host bootstraps no new device into an epoch without a group state (format 11.3).
+                // A host bootstraps no new device before it has a group state of the epoch (format C.3).
                 next_group_state(&mut bench.world, TEST, &bench.group)?;
                 bench.bootstraps(TEST)?;
             }
@@ -595,7 +595,7 @@ fn a_request_recorded_without_a_note_is_read_with_an_empty_one() -> Result<(), F
     let claim = required(
         TEST,
         &[],
-        "api.md 5.3, 7.2",
+        "api.md 5.2, 7.2",
         "a library reads every earlier form of a record: the admission request of one without a note has an empty note, \
          and the rest of it is as it was",
     );

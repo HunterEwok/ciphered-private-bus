@@ -95,9 +95,10 @@ WHOLE_LIBRARY_AT_ONCE = (True, "fat")
 # Where Cargo puts the modules that the compiler of Rust writes, one for every crate.
 CRATE_MODULES_FOLDER = "deps"
 # The compiler and the archiver of a library in C. The archiver of the system may read only objects of
-# its own processor.
+# its own processor, but it can take a member of any kind out of a library.
 C_COMPILER = "clang"
 C_ARCHIVER = "llvm-ar"
+SYSTEM_ARCHIVER = "ar"
 
 # The crate of the functions that the compiler calls by itself, and how their names begin.
 RUNTIME_MODULE_PREFIX = "compiler_builtins-"
@@ -646,6 +647,23 @@ def is_in_whole_library(path: Path) -> bool:
     )
 
 
+def object_of(path: Path) -> elf_object.ElfObject:
+    """The object of the module at `path`. Of a crate that is compiled in several pieces the compiler leaves
+    the objects only in the library of the crate."""
+    compiled = path.with_suffix(".o")
+    if compiled.exists():
+        return elf_object.ElfObject.read(compiled)
+    crate, _, _unit = path.name.partition(".")
+    library = path.with_name(f"lib{crate}.rlib")
+    archiver = shutil.which(C_ARCHIVER) or shutil.which(SYSTEM_ARCHIVER)
+    if not library.exists() or not archiver:
+        raise MeasureError(f"{path.name} has no object file beside it")
+    member = subprocess.run([archiver, "p", str(library), compiled.name], capture_output=True, check=False)
+    if member.returncode or not member.stdout:
+        raise MeasureError(f"{library.name} has no member {compiled.name}")
+    return elf_object.ElfObject(member.stdout, compiled.name)
+
+
 def read_modules(folder: Path, target: Target, is_whole_at_once: bool = False) -> dict[str, CompiledModule]:
     """Every module that the compiler wrote below `folder`: its representation and its object. Of a
     library that was optimized at once, only the modules that stand in it."""
@@ -654,10 +672,7 @@ def read_modules(folder: Path, target: Target, is_whole_at_once: bool = False) -
         if is_whole_at_once and not is_in_whole_library(path):
             continue
         code = ir.read_module(path.read_text(encoding="utf-8"), target.pointer_bytes)
-        compiled = path.with_suffix(".o")
-        if not compiled.exists():
-            raise MeasureError(f"{path.name} has no object file beside it")
-        modules[path.stem] = CompiledModule(path.stem, code, elf_object.ElfObject.read(compiled).stack_frames())
+        modules[path.stem] = CompiledModule(path.stem, code, object_of(path).stack_frames())
     if not any(module.is_runtime() for module in modules.values()):
         raise MeasureError(f"the build wrote no module of the compiler's runtime below {folder}")
     return modules

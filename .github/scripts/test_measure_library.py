@@ -10,6 +10,8 @@ Run: python3 -m unittest discover -s .github/scripts -p 'test_measure_library.py
 
 import contextlib
 import io
+import shutil
+import subprocess
 import sys
 import tempfile
 import types
@@ -40,6 +42,7 @@ PROFILE = "microcontroller"
 LIBRARY = m.LIBRARY_MODULE_PREFIX + "0"
 CRATE = "cpb-0"
 C_UNIT = "unit"
+PIECES = ["first", "second"]
 ARM = 40
 
 
@@ -452,6 +455,31 @@ class Modules(unittest.TestCase):
 
     def test_a_library_optimized_at_once_is_its_own_module(self):
         self.assertEqual(self.read(True), {LIBRARY, RUNTIME, C_UNIT})
+
+    def read_crate_of_two_pieces(self, in_library):
+        """The frames of the pieces of a crate whose objects stand only in its library."""
+        with tempfile.TemporaryDirectory() as temporary:
+            crates = Path(temporary) / m.CRATE_MODULES_FOLDER
+            crates.mkdir()
+            pieces = {name: crates / f"{CRATE}.{name}.rcgu" for name in PIECES}
+            for name, path in {**pieces, RUNTIME: crates / RUNTIME}.items():
+                path.with_name(f"{path.name}.ll").write_text(function(name), encoding="utf-8")
+                compiled = test_elf_object.object_file(False, [(name, 0)], [], ARM)
+                path.with_name(f"{path.name}.o").write_bytes(compiled)
+            archiver = shutil.which(m.C_ARCHIVER) or shutil.which(m.SYSTEM_ARCHIVER)
+            archived = [f"{pieces[name].name}.o" for name in in_library]
+            subprocess.run([archiver, "rcS", f"lib{CRATE}.rlib", *archived], cwd=crates, check=True)
+            for path in pieces.values():
+                path.with_name(f"{path.name}.o").unlink()
+            return set(m.read_modules(Path(temporary), target()))
+
+    def test_the_objects_of_a_crate_in_pieces_are_read_from_its_library(self):
+        pieces = {f"{CRATE}.{name}.rcgu" for name in PIECES}
+        self.assertEqual(self.read_crate_of_two_pieces(PIECES), {*pieces, RUNTIME})
+
+    def test_a_piece_without_an_object_is_an_error(self):
+        with self.assertRaisesRegex(m.MeasureError, "has no member"):
+            self.read_crate_of_two_pieces(PIECES[:1])
 
 
 class Configuration(unittest.TestCase):

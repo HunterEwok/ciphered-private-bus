@@ -307,7 +307,8 @@ body. Of the errors of this section the host then sends the first that holds, in
 
 1. `not_supported`;
 2. `malformed_request` for a body that does not follow Section 3 by what the body itself shows, such
-   as another number of digits or a `code_state` without a whole exchange identifier;
+   as another number of digits, a number that is no short bootstrapping code ([FORMAT], Section
+   8.6), or a `code_state` without a whole exchange identifier;
 3. `not_allowed`;
 4. `busy`;
 5. `malformed_request` for a code that the host finds it cannot read only when it opens it.

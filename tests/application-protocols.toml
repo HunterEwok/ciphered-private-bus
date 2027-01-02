@@ -657,7 +657,7 @@ tests = ["tests/application-protocols/tests/built_in.rs::an_echo_is_answered_in_
 id = "L-012"
 section = "3.6"
 first_cell = "8"
-tests = ["tests/application-protocols/tests/places.rs::a_response_that_waits_for_the_core_is_sent_whole", "tests/application-protocols/tests/responder.rs::a_responder_without_room_executes_nothing_more"]
+tests = ["tests/application-protocols/tests/limits.rs::larger_memory_makes_no_more_places", "tests/application-protocols/tests/places.rs::a_response_that_waits_for_the_core_is_sent_whole", "tests/application-protocols/tests/responder.rs::a_responder_without_room_executes_nothing_more"]
 
 [[table_row]]
 id = "L-013"

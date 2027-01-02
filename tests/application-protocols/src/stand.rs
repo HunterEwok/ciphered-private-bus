@@ -130,6 +130,7 @@ pub const fn files() -> Definition {
 pub fn everything() -> Setup {
     Setup {
         limits: limits(),
+        memory: Offered::Fit,
         max_open_transfers: DEFAULT_MAX_OPEN_TRANSFERS,
         receive_window: DEFAULT_RECEIVE_WINDOW,
         max_queued_packets: DEFAULT_MAX_QUEUED_PACKETS,
@@ -270,7 +271,7 @@ impl Stand {
         let position = self.position(party)?;
         let device = self.world.devices.get_mut(position).ok_or("no such device")?;
         let config = configuration(setup.limits, &device.config.limits);
-        let made = Protocols::make(Some(&mut *device), &config, Offered::Fit);
+        let made = Protocols::make(Some(&mut *device), &config, setup.memory);
         let refused = match &made {
             Ok(protocols) => protocols.define(&setup),
             Err(status) => Some(("cpb_protocols_init", *status)),

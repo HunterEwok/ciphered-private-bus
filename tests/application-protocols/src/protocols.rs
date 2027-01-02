@@ -91,6 +91,8 @@ pub struct DeviceKind<'a> {
 pub struct Setup {
     /// How much the protocols hold.
     pub limits: cpb_protocols_limits,
+    /// The memory they get.
+    pub memory: Offered,
     /// The places for open transfers of its core.
     pub max_open_transfers: u32,
     /// The packet numbers of a received transfer that its core keeps.
@@ -412,6 +414,8 @@ pub struct Protocols(Rc<RefCell<Inner>>);
 pub enum Offered {
     /// As large as `cpb_protocols_memory_size` asks.
     Fit,
+    /// Twice as large.
+    TwiceAsLarge,
     /// One byte less.
     OneByteShort,
     /// One byte off `CPB_MEMORY_ALIGNMENT`.
@@ -452,14 +456,16 @@ impl Protocols {
             return Err(status);
         }
         let too_small = cpb_protocols_status::CPB_PROTOCOLS_STATUS_MEMORY_TOO_SMALL;
-        let mut memory = Memory::new(size.saturating_add(ONE_BYTE)).ok_or(too_small)?;
+        let twice = size.saturating_mul(2);
+        let mut memory = Memory::new(twice.saturating_add(ONE_BYTE)).ok_or(too_small)?;
         let (start, given) = match offered {
             Offered::Fit => (0, size),
+            Offered::TwiceAsLarge => (0, twice),
             Offered::OneByteShort => (0, size.saturating_sub(ONE_BYTE)),
             Offered::OffItsAlignment => (ONE_BYTE, size),
         };
         let mut object: *mut cpb_protocols = std::ptr::null_mut();
-        // SAFETY: the block has a byte more than `size`, so `start` and `given` stay inside it; the core
+        // SAFETY: the block has a byte more than twice `size`, so `start` and `given` stay inside it; the core
         // is live, or NULL, which the library refuses.
         let status = unsafe {
             let first = memory.as_mut_ptr().cast::<u8>().add(start).cast();

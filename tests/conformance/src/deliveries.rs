@@ -22,7 +22,7 @@ use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_suite_lengths, cpb_transfer_direction};
 
 use crate::observe::{AnnouncedSession, announced_epoch, announced_session, session_named, suite_lengths};
-use crate::owed::{Finding, Shown, what_followed};
+use crate::owed::{CONFIRM_STORE, Finding, Shown, what_followed};
 use crate::states::message_kind;
 
 /// The events by which a device tells that it took a packet of a transfer.
@@ -177,6 +177,7 @@ impl Deliveries {
                     if !busy.contains(&device) {
                         let shown = (shown.0.get(&device), shown.1.get(&device));
                         first = first.or_else(|| self.ready_by_another(world, device, content, shown.1, &followed));
+                        let followed = followed_with_stores(after, entry.participant);
                         first = first.or_else(|| self.goes_on_beside_a_copy(world, device, *id, shown, &followed));
                     }
                 }
@@ -352,6 +353,19 @@ pub(crate) fn is_taken(followed: &[&Entry]) -> bool {
     })
 }
 
+/// What `participant` did with a message, the answers to its store requests and what follows from them included. Where
+/// the lifetime of its session has ended too, it asks for the boot count of its next session first, and for the one of
+/// its copy once that is written (format 7.3; api.md 4.2).
+fn followed_with_stores(after: &[Entry], participant: Participant) -> Vec<&Entry> {
+    let is_of_the_message = |later: &&Entry| match &later.happening {
+        Happening::Delivered { .. } | Happening::PowerLost => false,
+        Happening::Call(call) => call.function == CONFIRM_STORE,
+        _ => true,
+    };
+    let of_the_device = after.iter().filter(|later| later.participant == participant);
+    of_the_device.take_while(is_of_the_message).collect()
+}
+
 /// Whether the write of the next boot count or of the evidence failed that a device asked for upon a message. Its own
 /// announcement under the boot count of its copy would be the evidence, and it announces none before the first write:
 /// it goes on without a session until its application starts one, and stops when it hears the copy again. It acts on
@@ -407,9 +421,10 @@ mod tests {
     use cpb_sys::cpb_status;
 
     use super::{
-        AnnouncedSession, BTreeMap, Content, Deliveries, Entry, EventDetail, Evidence, Happening, Participant, Shown,
-        TELLS_THE_TIME, content_of, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_suite_lengths,
-        cpb_transfer_direction, lacks_a_record_before_a_stop, session_of_a_copy, tells_of_a_copy,
+        AnnouncedSession, BTreeMap, CONFIRM_STORE, Content, Deliveries, Entry, EventDetail, Evidence, Happening,
+        Participant, Shown, TELLS_THE_TIME, content_of, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+        cpb_suite_lengths, cpb_transfer_direction, followed_with_stores, lacks_a_record_before_a_stop,
+        session_of_a_copy, tells_of_a_copy,
     };
     use crate::life_cycle_suite;
     use crate::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, announcement_like};
@@ -584,6 +599,32 @@ mod tests {
             assert_eq!(lacks_a_record_before_a_stop(&followed), may_go_on, "{entries:?}");
         }
         assert!(!lacks_a_record_before_a_stop(&[]));
+    }
+
+    /// The second write that a device asks for upon a message counts, and nothing after its next command.
+    #[test]
+    fn a_request_after_the_first_answer_belongs_to_the_message() {
+        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0, index: 0 };
+        let asked =
+            |store_id| Happening::StoreAsked { store_id, name, record: Some(RecordMark { length: 1, hash: 1 }) };
+        let called = |function| Happening::Call(Call { function, status: cpb_status::CPB_STATUS_OK });
+        let may_go_on = |between: &'static str| {
+            let (first, second) = (1, 2);
+            let happenings = [
+                asked(first),
+                Happening::Stored { store_id: first, written: true },
+                called(between),
+                asked(second),
+                Happening::Stored { store_id: second, written: false },
+            ];
+            let entries: Vec<Entry> = happenings
+                .into_iter()
+                .map(|happening| Entry { time: 0, participant: Participant::Device(MEMBER), happening })
+                .collect();
+            lacks_a_record_before_a_stop(&followed_with_stores(&entries, Participant::Device(MEMBER)))
+        };
+        assert!(may_go_on(CONFIRM_STORE));
+        assert!(!may_go_on(TELLS_THE_TIME));
     }
 
     /// A device whose write of the evidence failed goes on until it is told the time, and forgets it with its power.

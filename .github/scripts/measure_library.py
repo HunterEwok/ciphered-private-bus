@@ -134,6 +134,10 @@ class Target:
     return_address_bytes: int
     outside_functions: frozenset[str]
     board: str | None
+    # Whether every build needs a limit that is not in stack_without_limit.
+    has_stack_limits: bool = True
+    # What the compiler of C is told beside its own flags, from the folder of the library in C.
+    c_flags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -182,6 +186,8 @@ def read_config(text: str, profiles: str | None = None) -> Config:
             table["return_address_bytes"],
             frozenset(table["outside_functions"]),
             table.get("board"),
+            table.get("has_stack_limits", True),
+            tuple(table.get("c_flags", [])),
         )
         for name, table in data["target"].items()
     }
@@ -200,6 +206,8 @@ def read_config(text: str, profiles: str | None = None) -> Config:
     for target, by_build in limits.items():
         if target not in targets or not set(by_build) <= set(builds):
             raise MeasureError(f"a stack limit names no target or no build: {target}: {', '.join(by_build)}")
+        if not targets[target].has_stack_limits:
+            raise MeasureError(f"a stack limit names a target without stack limits: {target}")
     without_limit = frozenset(data["stack_without_limit"]["builds"])
     if not without_limit <= set(builds):
         raise MeasureError(f"stack_without_limit names no build: {', '.join(sorted(without_limit - set(builds)))}")
@@ -780,7 +788,7 @@ def stack_of(config: Config, target: Target, build: str) -> tuple[StackResult, b
         # The same from Clang, for a library in C (crates/cpb-mldsa-native/build.rs).
         "CC": C_COMPILER,
         "AR": C_ARCHIVER,
-        "CFLAGS": "-fstack-size-section",
+        "CFLAGS": " ".join(["-fstack-size-section", *target.c_flags]),
         "CPB_EMIT_LLVM_IR": "1",
     }
     built = config.builds[build]
@@ -789,7 +797,8 @@ def stack_of(config: Config, target: Target, build: str) -> tuple[StackResult, b
     graph = CallGraph(read_modules(folder, target, built.is_whole_at_once), target)
     result = measure_stack(graph, interface_functions(), config.activations)
     limit = config.limit(target.name, build)
-    passed, verdict = judge(result, target.name, build, limit, needs_limit=build not in config.without_limit)
+    needs_limit = target.has_stack_limits and build not in config.without_limit
+    passed, verdict = judge(result, target.name, build, limit, needs_limit=needs_limit)
     print(f"Deepest stack in bytes, target {target.name} ({target.triple}), build {build}:")
     print("\n".join([*result.lines, *verdict]))
     if result.not_counted:

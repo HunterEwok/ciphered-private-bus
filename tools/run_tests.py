@@ -9,12 +9,16 @@ processors wait. This builds the programs once and gives each test a process of 
 a time as there are jobs: a job takes the next test as soon as its last one has ended.
 
     CPB_LIBRARY_DIR=DIR python3 tools/run_tests.py [--jobs NUMBER] [--long] [--filter TEXT] [--part PART/PARTS]
+    CPB_LIBRARY_DIR=DIR python3 tools/run_tests.py --suite application-protocols [--cipher-suites SUITE ...]
 
   --jobs    how many tests run at once; without it, one for each processor this process may use
   --long    runs the long tests too, whose names begin with long_; they are started first
   --filter  runs only the tests whose names contain TEXT
   --part    runs one part of the tests chosen, such as 1/3, so that several machines share them: every
             test is in one part, and the parts take about the same time
+  --cipher-suites
+            runs each test of the application protocols once in each of these cipher suites, such as 0x0001;
+            without it, in the first one the library supports. The tests of the core choose theirs themselves
 
 tests/long-tests.toml names the tests that take long. They are started first, the longest before the
 others, and one that goes through every cipher suite gets a process for each suite the library supports,
@@ -167,6 +171,11 @@ class LongTests:
         if by_suite is None or len(cipher_suites) <= 1:
             return [Task(program, test, None, self.seconds(program, test))]
         return [Task(program, test, suite, by_suite.get(suite, SECONDS_OF_ANOTHER_TEST)) for suite in cipher_suites]
+
+
+def tasks_in(chosen: list[tuple[Program, str]], cipher_suites: list[str]) -> list[Task]:
+    """A process for each test in each of `cipher_suites`."""
+    return [Task(program, test, suite) for suite in cipher_suites for program, test in chosen]
 
 
 def long_tests() -> LongTests:
@@ -348,17 +357,25 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--long", action="store_true")
     parser.add_argument("--filter", default="")
     parser.add_argument("--part", type=part)
+    parser.add_argument("--cipher-suites", nargs="+", default=[], metavar="SUITE")
     arguments = parser.parse_args(argv)
     if arguments.jobs < 1:
         parser.error("--jobs takes a number of at least 1")
+    if arguments.cipher_suites and arguments.suite == CORE_SUITE:
+        parser.error("--cipher-suites is for the tests of the application protocols: those of the core choose theirs")
+    cipher_suites = supported_cipher_suites(os.environ.get(LIBRARY_FOLDER))
+    if missing := [suite for suite in arguments.cipher_suites if suite not in cipher_suites]:
+        parser.error(f"the library does not support {', '.join(missing)}, only {', '.join(cipher_suites) or 'none'}")
     programs = build(arguments.suite)
     if programs is None:
         return SOME_FAILED
     tests = [(program, test) for program in programs for test in tests_of(program)]
     chosen = [(program, test) for program, test in tests if is_chosen(test, arguments.long, arguments.filter)]
-    cipher_suites = supported_cipher_suites(os.environ.get(LIBRARY_FOLDER))
-    named = long_tests()
-    tasks = [task for program, test in chosen for task in named.tasks(program, test, cipher_suites)]
+    if arguments.cipher_suites:
+        tasks = tasks_in(chosen, arguments.cipher_suites)
+    else:
+        named = long_tests()
+        tasks = [task for program, test in chosen for task in named.tasks(program, test, cipher_suites)]
     if arguments.part:
         tasks = tasks_of_part(tasks, arguments.part)
         if not tasks:

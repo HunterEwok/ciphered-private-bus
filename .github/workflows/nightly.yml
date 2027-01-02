@@ -2,8 +2,8 @@
 # Copyright (C) 2026 HunterEwok
 
 # What gains nothing from every pull request, once a night on main: the fuzz targets of tools/fuzz and
-# the fuzzers of the conformance suite, which find more the longer they run, and the lines of the core that
-# the suite reaches.
+# the fuzzers of the conformance suite, which find more the longer they run, the lines of the core that the
+# suite reaches, and the tests of the application protocols in the cipher suites that take long.
 
 name: nightly
 
@@ -108,6 +108,31 @@ jobs:
         run: >-
           python3 tools/run_suite_fuzzers.py "$SECONDS_OF_FUZZING" "$GITHUB_RUN_ID"
           --summary "$GITHUB_STEP_SUMMARY"
+
+  application-protocols:
+    name: application protocols in the slow cipher suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The others run for every pull request (real-core.yml).
+      CIPHER_SUITES: 0x0002 0x0005
+      CPB_CONFORMANCE_SUITE: application-protocols
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the library of the core and of the application protocols as it is released
+        env:
+          CPB_REPOSITORY: ${{ github.workspace }}
+        run: sh tools/build_core_library.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/library"
+      - name: Run every test of the application protocols
+        env:
+          CPB_LIBRARY_DIR: ${{ runner.temp }}/library
+        run: |
+          read -ra cipher_suites <<< "$CIPHER_SUITES"
+          python3 tools/run_tests.py --suite "$CPB_CONFORMANCE_SUITE" --cipher-suites "${cipher_suites[@]}"
 
   suite-coverage:
     name: coverage by the conformance suite

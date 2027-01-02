@@ -114,9 +114,9 @@ fn the_host_starts_from_its_full_group_state_with_every_line() {
     assert_eq!(core.hosted.unwrap().issued, None, "no group state certificate issued yet");
 
     // The group state and the own line, with its proof and name, as a group member keeps them.
-    let made_state = &core.areas.group_state[..core.group_records.group_state.unwrap()];
+    let made_state = &core.areas.group_state[..core.group_records.group_state.unwrap().get()];
     assert_eq!(made_state, group.group_state_record().as_slice());
-    let made_line = &core.areas.own_line[..core.group_records.own_line.unwrap()];
+    let made_line = &core.areas.own_line[..core.group_records.own_line.unwrap().get()];
     assert_eq!(made_line, group.own_line_record(HOST_INDEX).as_slice());
 
     // The line of each key, the place a key not in the group would stand, the key root.

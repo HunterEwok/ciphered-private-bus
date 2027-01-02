@@ -316,7 +316,7 @@ impl Core<'_> {
 
     /// Whether `device` is the host of the group state held, by the host's line a member holds.
     fn names_the_host(&self, device: KeyReference) -> Result<bool, Failure> {
-        let Some(bytes) = self.group_records.host_line.and_then(|length| self.areas.host_line.get(..length)) else {
+        let Some(bytes) = self.group_records.host_line.and_then(|length| length.record_in(self.areas.host_line)) else {
             return Ok(false);
         };
         let host = super::group::decode_host_line(bytes, &self.config)

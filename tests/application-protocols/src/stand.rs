@@ -17,14 +17,16 @@ use cpb_conformance::group::{
     settle_network, step_ok,
 };
 use cpb_conformance::manage::{self, Change};
-use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
+use cpb_conformance::observe::supported_suites;
+use cpb_conformance::{Claim, Failure, Strength, check};
 use cpb_simulator::device::{
     DEFAULT_MAX_OPEN_TRANSFERS, DEFAULT_MAX_QUEUED_PACKETS, DEFAULT_RECEIVE_WINDOW, struct_size,
 };
 use cpb_simulator::interface::copy_bytes;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
 use cpb_sys::{
-    cpb_bytes, cpb_core, cpb_core_state, cpb_diagnostics_mode, cpb_key_reference, cpb_peer_state, cpb_status,
+    cpb_bytes, cpb_cipher_suite, cpb_core, cpb_core_state, cpb_diagnostics_mode, cpb_key_reference, cpb_peer_state,
+    cpb_status,
 };
 
 use crate::messages::{ExchangeId, Message, Request, TransferName, packet_count, packets};
@@ -128,6 +130,7 @@ pub const fn files() -> Definition {
 pub fn everything() -> Setup {
     Setup {
         limits: limits(),
+        memory: Offered::Fit,
         max_open_transfers: DEFAULT_MAX_OPEN_TRANSFERS,
         receive_window: DEFAULT_RECEIVE_WINDOW,
         max_queued_packets: DEFAULT_MAX_QUEUED_PACKETS,
@@ -195,6 +198,17 @@ fn key_reference(bytes: &[u8]) -> Result<cpb_key_reference, Failure> {
     Ok(reference)
 }
 
+/// The cipher suite of every test of this package: the one that `CPB_CONFORMANCE_ONLY_SUITE` names, or without it the
+/// first that the library supports.
+///
+/// # Errors
+///
+/// The library does not support it.
+pub fn suite_of_the_run() -> Result<cpb_cipher_suite, Failure> {
+    let suite = supported_suites().first().copied();
+    suite.ok_or_else(|| Failure::from("the library supports no cipher suite, or not the one that was asked for"))
+}
+
 impl Stand {
     /// A group with a member for each of `setups`, where none stands for a device of another maker, all in
     /// sessions they began with their protocols made.
@@ -216,7 +230,7 @@ impl Stand {
     /// A step did not give what the texts say.
     pub fn running(test: &str, seed: u64, setups: Vec<Option<Setup>>) -> Result<Self, Failure> {
         let mut world = World::new(seed);
-        let suite = life_cycle_suite();
+        let suite = suite_of_the_run()?;
         let mut group = hosted_group(&mut world, test, suite)?;
         for (number, setup) in (1_usize..).zip(&setups) {
             let name = format!("member {number}");
@@ -257,7 +271,7 @@ impl Stand {
         let position = self.position(party)?;
         let device = self.world.devices.get_mut(position).ok_or("no such device")?;
         let config = configuration(setup.limits, &device.config.limits);
-        let made = Protocols::make(Some(&mut *device), &config, Offered::Fit);
+        let made = Protocols::make(Some(&mut *device), &config, setup.memory);
         let refused = match &made {
             Ok(protocols) => protocols.define(&setup),
             Err(status) => Some(("cpb_protocols_init", *status)),

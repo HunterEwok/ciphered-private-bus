@@ -76,9 +76,9 @@ impl Core<'_> {
         // Each was read alone when it was given back.
         let refused = |_| internal(here!());
         let group = held_group(self.areas.group, Some(group), &self.config)?;
-        let state = self.areas.group_state.get(..state).ok_or_else(|| internal(here!()))?;
+        let state = self.areas.group_state.get(..state.get()).ok_or_else(|| internal(here!()))?;
         let state = group::decode_group_state(state, &self.config).map_err(refused)?;
-        let line = self.areas.host_line.get(..line).ok_or_else(|| internal(here!()))?;
+        let line = self.areas.host_line.get(..line.get()).ok_or_else(|| internal(here!()))?;
         let line = group::decode_host_line(line, &self.config).map_err(refused)?;
         // The Group is written last: one of an earlier epoch is left from a bootstrapping before.
         Ok(state.state.group_state_number == number
@@ -91,13 +91,13 @@ impl Core<'_> {
     fn check_shown_set(&self, key: DeviceKey) -> Result<(), Failure> {
         let lengths = self.group_records;
         let refused = |_| internal(here!());
-        let record = lengths.group.and_then(|length| self.areas.group.get(..length));
+        let record = lengths.group.and_then(|length| length.record_in(self.areas.group));
         let (suite, group) =
             group::decode_group(record.ok_or_else(|| internal(here!()))?, &self.config).map_err(refused)?;
-        let record = lengths.group_state.and_then(|length| self.areas.group_state.get(..length));
+        let record = lengths.group_state.and_then(|length| length.record_in(self.areas.group_state));
         let state =
             group::decode_group_state(record.ok_or_else(|| internal(here!()))?, &self.config).map_err(refused)?;
-        let record = lengths.host_line.and_then(|length| self.areas.host_line.get(..length));
+        let record = lengths.host_line.and_then(|length| length.record_in(self.areas.host_line));
         let host = group::decode_host_line(record.ok_or_else(|| internal(here!()))?, &self.config).map_err(refused)?;
         if [suite, state.suite, host.suite].iter().any(|named| *named != key.suite) {
             return Err(refused_set(Rule::CipherSuite, here!()));
@@ -123,7 +123,7 @@ impl Core<'_> {
         let record = self
             .group_records
             .group_state
-            .and_then(|length| self.areas.group_state.get(..length))
+            .and_then(|length| length.record_in(self.areas.group_state))
             .and_then(|record| group::decode_group_state(record, &self.config).ok())
             .ok_or_else(|| internal(here!()))?;
         let (suite, state) = (record.suite, record.state);

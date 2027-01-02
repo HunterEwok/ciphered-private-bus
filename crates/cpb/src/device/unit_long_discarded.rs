@@ -52,7 +52,7 @@ fn empty_long(core: &Core<'_>, kind: MessageKind) -> Vec<u8> {
 /// discarded, and the Group beside the one held stays.
 fn give_long(core: &mut Core<'_>) {
     let candidate =
-        |core: &Core<'_>| core.group_records.next_group.map(|length| core.areas.next_group[..length].to_vec());
+        |core: &Core<'_>| core.group_records.next_group.map(|length| core.areas.next_group[..length.get()].to_vec());
     let (before, state) = (candidate(core), core.state());
     for kind in LONG_KINDS {
         let message = empty_long(core, kind);

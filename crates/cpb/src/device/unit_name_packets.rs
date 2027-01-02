@@ -14,7 +14,6 @@
     feature = "suite-0x0006"
 ))]
 
-use super::Core;
 use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
 use super::group::{LONGEST_SALTED_NAME, NEXT_INDEX, put_name_in_record};
 use super::name_packets::NamesOwed;
@@ -29,6 +28,7 @@ use super::unit_state::{
     EARLIER, LATER, anyone, confirm_with, host_joins, host_line_message, number_and_ready, numbered, state_config,
 };
 use super::unit_support::*;
+use super::{Core, RecordLength};
 use crate::codec::{
     DisplayNamePacketContent, Element, LineIndex, LinePacketContent, NamedParty, Number, PacketContent, ProvenLine,
     Reader, SaltedName,
@@ -59,8 +59,8 @@ pub(super) fn lose_names(core: &mut Core<'_>, group: &TestGroup, line: LineIndex
     (held.group_name, held.own_name) = (false, false);
     core.areas.group_state[..group_state.len()].copy_from_slice(&group_state);
     core.areas.own_line[..own_line.len()].copy_from_slice(&own_line);
-    core.group_records.group_state = Some(group_state.len());
-    core.group_records.own_line = Some(own_line.len());
+    core.group_records.group_state = RecordLength::new(group_state.len());
+    core.group_records.own_line = RecordLength::new(own_line.len());
 }
 
 /// The records of the member of line `line` of `group`: with the name in those of `named` alone.

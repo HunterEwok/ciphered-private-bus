@@ -2658,10 +2658,11 @@ cpb_status cpb_core_add_entropy(cpb_core *core, const uint8_t *bytes, size_t len
  * CPB_STATUS_INVALID_ARGUMENT. After a record that it refused with CPB_STATUS_RECORD_TOO_NEW,
  * CPB_STATUS_INVALID_RECORD or CPB_STATUS_UNSUPPORTED_CIPHER_SUITE, the core goes no further: later
  * calls, the poll functions among them, give CPB_STATUS_WRONG_STATE, except cpb_core_get_state,
- * cpb_core_poll_log, cpb_core_last_error and cpb_core_wipe. Once the core has made its device key
- * or was named it, no record is given back: the call gives CPB_STATUS_WRONG_STATE. A record that
- * only a host keeps gives CPB_STATUS_NOT_BUILT in a build without the host. Not thread-safe: call
- * it for one object from one thread at a time.
+ * cpb_core_poll_log, cpb_core_last_error and cpb_core_wipe; a function of a part that the build
+ * leaves out gives CPB_STATUS_NOT_BUILT then too. Once the core has made its device key or was
+ * named it, no record is given back: the call gives CPB_STATUS_WRONG_STATE. A record that only a
+ * host keeps gives CPB_STATUS_NOT_BUILT in a build without the host. Not thread-safe: call it for
+ * one object from one thread at a time.
  *
  * @param core The core.
  * @param record_kind The kind of the record.

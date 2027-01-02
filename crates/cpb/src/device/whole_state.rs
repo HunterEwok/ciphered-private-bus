@@ -7,7 +7,6 @@
 //! next one. Reading changes nothing and asks for no record. A group member that took no group copy holds
 //! only its own line and that of the host, so it has no group state to read here.
 
-use super::Core;
 use super::drafts::{Draft, Lines, NAME_ROOM, data_hash_range, name_in};
 use super::failure::{Failure, here};
 use super::group::{ApplicationDataHash, held_data_hash, reference};
@@ -15,6 +14,7 @@ use super::host::{bit_of, decode_full_group_state, hosted_members};
 use super::host_part::HostPart;
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::GroupStateSource;
+use super::{Core, RecordLength};
 use super::{Phase, manage::Manager};
 use crate::codec::{CipherSuite, FullGroupState, LineIndex, Number, RefHashValue, label};
 use crate::crypto::{SuiteCrypto, suite_crypto};
@@ -245,7 +245,9 @@ impl Core<'_> {
         }
         let length = match (source, self.hosted) {
             (GroupStateSource::Hosted, Some(hosted)) => Some(hosted.record_length),
-            (GroupStateSource::Copy, None) => self.group_records.full_group_state.filter(|_| self.holds_shown_copy()),
+            (GroupStateSource::Copy, None) if self.holds_shown_copy() => {
+                self.group_records.full_group_state.map(RecordLength::get)
+            }
             _ => None,
         };
         let length = length.ok_or_else(|| wrong_state(here!()))?;

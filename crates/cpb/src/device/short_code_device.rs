@@ -32,7 +32,6 @@
 
 use zeroize::{Zeroize, Zeroizing};
 
-use super::Core;
 use super::bootstrap_checks::ExchangeSide;
 use super::bootstrap_codes::code_number;
 use super::bootstrap_device::Bootstrapping;
@@ -56,6 +55,7 @@ use super::short_code_records::{
 };
 use super::store::{OwedRecord, RecordPlace, StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
+use super::{Core, RecordLength};
 use crate::codec::{
     AnyMessage, CipherSuite, Element, MAX_DISPLAY_NAME_LENGTH, MAX_SHORT_CODE_WINDOW_SECONDS, MessageKind,
     OWN_MINOR_VERSION, ShortCodeAnnouncement, ShortCodeConfirmation, ShortCodeHostAnnouncement, SliceWriter, label,
@@ -641,7 +641,7 @@ impl Core<'_> {
             self.areas.next_group,
         )
         .map_err(|_| internal(here!()))?;
-        self.group_records.next_group = Some(length);
+        self.group_records.next_group = RecordLength::new(length);
         let other = OtherSide {
             device: host,
             device_key: announcement.device_key,

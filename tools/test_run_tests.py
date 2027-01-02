@@ -13,6 +13,7 @@ import re
 import signal
 import stat
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -192,6 +193,49 @@ class PartTest(unittest.TestCase):
             status = run_tests.main(["--part", "1/3"])
         self.assertEqual(status, run_tests.SOME_FAILED)
         self.assertIn("part 1 of 3 has no test", output.getvalue())
+
+
+class CipherSuitesTest(unittest.TestCase):
+    """The option --cipher-suites, for the tests of the application protocols."""
+
+    def run_with(self, *options: str) -> list[tuple[str, str | None]]:
+        """The tests that run with a library of two suites, each with its suite."""
+        program = run_tests.Program("/target/requests", PACKAGE, "tests/requests.rs")
+        with (
+            mock.patch.object(run_tests, "supported_cipher_suites", return_value=CIPHER_SUITES),
+            mock.patch.object(run_tests, "build", return_value=[program]),
+            mock.patch.object(run_tests, "tests_of", return_value=["asks", "answers"]),
+            mock.patch.object(run_tests, "run_all", return_value=run_tests.ALL_PASSED) as run_all,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
+            run_tests.main(list(options))
+        return sorted((task.test, task.cipher_suite) for task in run_all.call_args.args[0])
+
+    def test_each_test_runs_in_each_named_suite(self) -> None:
+        options = ("--suite", "application-protocols")
+        self.assertEqual(self.run_with(*options), [("answers", None), ("asks", None)])
+        both = [(test, suite) for test in ("answers", "asks") for suite in CIPHER_SUITES]
+        self.assertEqual(self.run_with(*options, "--cipher-suites", *CIPHER_SUITES), both)
+
+    def test_a_suite_the_library_lacks_and_the_core_are_refused(self) -> None:
+        for options, said in (
+            (["--suite", "application-protocols", "--cipher-suites", "0x0001", "0x0009"], "does not support 0x0009"),
+            (["--cipher-suites", "0x0001"], "those of the core choose theirs"),
+        ):
+            printed = io.StringIO()
+            with self.subTest(said), contextlib.redirect_stderr(printed), self.assertRaises(SystemExit):
+                self.run_with(*options)
+            self.assertIn(said, printed.getvalue())
+
+    def test_every_suite_runs_for_a_pull_request_or_at_night(self) -> None:
+        named = []
+        for workflow in ("real-core.yml", "nightly.yml"):
+            text = (run_tests.ROOT / ".github" / "workflows" / workflow).read_text(encoding="utf-8")
+            named += re.findall(r"\n +CIPHER_SUITES: (.+)", text)
+        interface = tomllib.loads(run_tests.INTERFACE.read_text(encoding="utf-8"))
+        suites = next(each["values"] for each in interface["enum"] if each["name"] == "cpb_cipher_suite")
+        defined = [f"0x{suite['value']:04X}" for suite in suites if "_PRIVATE_USE_" not in suite["name"]]
+        self.assertEqual(sorted(" ".join(named).split()), sorted(defined))
 
 
 class RunTest(unittest.TestCase):

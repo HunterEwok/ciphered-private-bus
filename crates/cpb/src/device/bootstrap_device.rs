@@ -46,7 +46,7 @@ use super::receive::{Discard, LineFacts, Refusal};
 use super::session::{Announcing, held_group};
 use super::store::{RecordPlace, StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
-use super::{Core, Phase};
+use super::{Core, Phase, RecordLength};
 use crate::codec::{
     AnyMessage, BootstrapAckPacketContent, BootstrapHostAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH,
     CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, Number,
@@ -479,7 +479,7 @@ impl Core<'_> {
             self.areas.next_group,
         )
         .map_err(|_| internal(here!()))?;
-        self.group_records.next_group = Some(length);
+        self.group_records.next_group = RecordLength::new(length);
         let other = OtherSide {
             device: host,
             device_key: announcement.device_key,
@@ -554,8 +554,8 @@ impl Core<'_> {
         };
         // What was written of a packet before, whose records failed, may not be of the same group state.
         self.delete_shown_records();
-        self.group_records.next_group_state = Some(state_length);
-        self.group_records.next_host_line = Some(line_length);
+        self.group_records.next_group_state = RecordLength::new(state_length);
+        self.group_records.next_host_line = RecordLength::new(line_length);
         self.bootstrapping = Some(Bootstrapping {
             shown: Some(ShownWriting::new(content.group_state.group_state_number)),
             ..bootstrapping

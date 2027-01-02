@@ -231,6 +231,11 @@ messages, and the second reader of the tests says what a device has to do with e
 number of inputs from `CPB_FUZZ_INPUTS` and their seed from `CPB_FUZZ_SEED`, or a fixed one without it, and
 a finding begins with the variables that repeat it, as one of the fuzzers of the bus does.
 
+Each of these tests uses one cipher suite: the one that `CPB_CONFORMANCE_ONLY_SUITE` names or, without it, the
+first that the library supports. With `--suite application-protocols --cipher-suites 0x0001 0x0003`,
+`tools/run_tests.py` runs every test in each suite named there, and the name of the suite stands beside that of
+the test. CI runs them in the quick suites for every pull request and in 0x0002 and 0x0005 every night.
+
 Each vector of `vectors/application-protocols/` is the bytes of one message and what its receiver
 does: it takes it, with the value it reads, discards it, answers `malformed_request`, or ends the
 exchange with the outcome "response not understood". The examples of Appendix A are read from the

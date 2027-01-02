@@ -11,7 +11,6 @@
 //! the application may hold one whose write it reported as failed. A start that finds such a record beside
 //! what outdates it goes on and has it deleted.
 
-use super::Core;
 use super::failure::{Failure, here};
 use super::group::{
     OWN_TAIL, close, decode_group, encode_group_record, group_length, open, place, refused, refused_set, with_header,
@@ -25,6 +24,7 @@ use super::records::RecordRefusal;
 use super::session::held_group;
 use super::state::PendingState;
 use super::store::{OwedRecord, StoreContent, StoreQueue};
+use super::{Core, RecordLength};
 use crate::codec::{
     CipherSuite, Element, Group, GroupClosure, MESSAGE_HEADER_LENGTH, Number, Reader, Sink, split_signature,
 };
@@ -222,7 +222,7 @@ impl Core<'_> {
             self.areas.group_closure,
         )
         .map_err(|_| internal(here!()))?;
-        self.group_records.group_closure = Some(length);
+        self.group_records.group_closure = RecordLength::new(length);
         self.begin_ending(Ending::GroupClosed, SECTION_CLOSURE)
     }
 
@@ -398,9 +398,9 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CLOSURE, location);
         let Some(length) = self.group_records.group_closure else { return Ok(()) };
         let Some(group_length) = self.group_records.group else { return Err(internal(here!())) };
-        let record = self.areas.group_closure.get(..length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.group_closure.get(..length.get()).ok_or_else(|| internal(here!()))?;
         let (suite, message, closure) = decode_group_closure(record, &self.config).map_err(|_| internal(here!()))?;
-        let record = self.areas.group.get(..group_length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.group.get(..group_length.get()).ok_or_else(|| internal(here!()))?;
         let (group_suite, group) = decode_group(record, &self.config).map_err(|_| internal(here!()))?;
         if suite != group_suite {
             return Err(refused_set(Rule::CipherSuite, here!()));
@@ -426,7 +426,7 @@ impl Core<'_> {
     fn given_state_place(&self) -> Option<(u16, Number)> {
         let length = self.group_records.full_group_state;
         let hosted = length.filter(|_| self.group_epoch().is_some_and(|epoch| self.hosts_epoch(epoch)));
-        let hosted = hosted.and_then(|length| self.areas.full_group_state.get(..length));
+        let hosted = hosted.and_then(|length| length.record_in(self.areas.full_group_state));
         let hosted = hosted.and_then(|record| decode_full_group_state(record, &self.config).ok());
         let hosted = hosted.map(|(_, full, _)| (full.group_state.group().epoch, full.group_state.group_state_number));
         self.given_member_state().ok().flatten().max(hosted)
@@ -434,7 +434,7 @@ impl Core<'_> {
 
     /// The epoch of the group closure given back.
     fn given_closure_epoch(&self) -> Option<u16> {
-        let record = self.areas.group_closure.get(..self.group_records.group_closure?)?;
+        let record = self.group_records.group_closure?.record_in(self.areas.group_closure)?;
         decode_group_closure(record, &self.config).ok().map(|(_, _, closure)| closure.group.epoch)
     }
 

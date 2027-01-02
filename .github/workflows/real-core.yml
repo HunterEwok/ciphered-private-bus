@@ -6,7 +6,8 @@
 # the same tests on the stub library and needs no core; here every test runs, those that wait for an
 # implementation included, the long tests, whose names begin with long_, and the fuzzers with their usual
 # number of inputs. The tests of the core are dealt out to several jobs, each test to one of them
-# (tools/run_tests.py).
+# (tools/run_tests.py). Those of the application protocols run here in the quick cipher suites, and at night in
+# the slow ones (nightly.yml).
 
 name: real-core
 
@@ -61,6 +62,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      CIPHER_SUITES: 0x0001 0x0003 0x0004 0x0006
       CPB_CONFORMANCE_SUITE: application-protocols
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,4 +77,6 @@ jobs:
       - name: Run every test of the application protocols
         env:
           CPB_LIBRARY_DIR: ${{ runner.temp }}/library
-        run: python3 tools/run_tests.py --suite "$CPB_CONFORMANCE_SUITE"
+        run: |
+          read -ra cipher_suites <<< "$CIPHER_SUITES"
+          python3 tools/run_tests.py --suite "$CPB_CONFORMANCE_SUITE" --cipher-suites "${cipher_suites[@]}"

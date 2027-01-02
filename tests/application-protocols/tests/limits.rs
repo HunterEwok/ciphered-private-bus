@@ -7,10 +7,10 @@ use cpb_application_protocols_sys::{cpb_notifications_taken, cpb_protocols_statu
 use cpb_application_protocols_tests::messages::{
     DEVICE_DESCRIPTION, ECHO, MAX_PAYLOAD_LENGTH, Message, TRANSFER_RECEIPT, packets,
 };
-use cpb_application_protocols_tests::protocols::{AT_MOST_ONCE, Definition, Detail, IDEMPOTENT};
+use cpb_application_protocols_tests::protocols::{AT_MOST_ONCE, Definition, Detail, IDEMPOTENT, Offered, Setup};
 use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, lamp_body, told, told_outcome};
 use cpb_application_protocols_tests::stand::{
-    FILES, LAMP, LONGEST_FILE, LONGEST_RESPONSE, OK, Stand, everything, lamp, limits,
+    FILES, LAMP, LONGEST_FILE, LONGEST_RESPONSE, OK, SENSOR, Stand, everything, lamp, limits,
 };
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
@@ -230,4 +230,94 @@ fn a_long_run_of_notifications_is_given_whole() -> Result<(), Failure> {
         )?;
     }
     stand.finish()
+}
+
+/// The statuses of calls that each take a place: as many as there are places pass, and the next is refused.
+fn takes_every_place(stand: &Stand, what: &str, places: u32, statuses: &[cpb_protocols_status]) -> Result<(), Failure> {
+    let (last, others) = statuses.split_last().ok_or("no call")?;
+    stand.check(
+        &[],
+        "3.6, 9.4",
+        &format!("{what}: with {places} places, the call after as many is the first that is refused"),
+        &format!("{statuses:?}"),
+        others.iter().all(|status| *status == OK) && *last == cpb_protocols_status::CPB_PROTOCOLS_STATUS_NO_ROOM,
+    )
+}
+
+/// The library of `setup` sends requests, leaves out protocols of a device and defines protocols until it has no room.
+fn fills_the_places_of_an_asker(test: &str, setup: &Setup) -> Result<(), Failure> {
+    /// The protocols that the device does not take from the other one, more than there are places in any setup.
+    const NOT_TAKEN: [u16; 6] = [LAMP, SENSOR, FILES, ECHO, DEVICE_DESCRIPTION, TRANSFER_RECEIPT];
+    /// The protocols that the test defines beside those of the setup, more than there are places.
+    const DEFINED: [u16; 6] = [0xF021, 0xF022, 0xF023, 0xF024, 0xF025, 0xF026];
+    let mut stand = Stand::plain_answerer(test, SEED, setup.clone())?;
+    let few = setup.limits.max_exchanges;
+    let calls = usize::try_from(few).unwrap_or(usize::MAX).saturating_add(1);
+    let mut sent = Vec::new();
+    for _ in 0..calls {
+        sent.push(stand.request(ASKER, ANSWERER, LAMP, 1, &lamp_body(IDEMPOTENT, b"on"))?.0);
+        stand.settle()?;
+    }
+    takes_every_place(&stand, "exchanges", few, &sent)?;
+    let mut left_out = Vec::new();
+    for protocol in NOT_TAKEN.into_iter().take(calls) {
+        left_out.push(stand.set_taken_from(ASKER, protocol, ANSWERER, false)?);
+    }
+    takes_every_place(&stand, "exceptions", few, &left_out)?;
+    let protocols = stand.protocols(ASKER)?;
+    let defined: Vec<cpb_protocols_status> = DEFINED
+        .into_iter()
+        .take(calls)
+        .map(|number| {
+            protocols.define_protocol(&Definition { number, private_name: Some("com.example.more"), ..lamp() })
+        })
+        .collect();
+    takes_every_place(&stand, "definitions beside those of the setup", few, &defined)?;
+    stand.finish()
+}
+
+/// The library of `setup` is asked until its application has as many requests as there are places.
+fn fills_the_places_of_an_answerer(test: &str, setup: &Setup) -> Result<(), Failure> {
+    let mut stand = Stand::plain_asker(test, SEED, setup.clone())?;
+    let few = setup.limits.max_incoming_messages;
+    let mut given = 0;
+    for number in 1..=few.saturating_mul(2).saturating_add(1) {
+        let request = stand.lamp_request(IDEMPOTENT, number, b"on")?;
+        stand.asks(LAMP, &request)?;
+        given += stand.requests(ANSWERER)?.len();
+    }
+    stand.check(
+        &["L-012"],
+        "3.6",
+        &format!("the application executes at least one request and at most {few}, as many as there are places"),
+        &format!("{given} at once"),
+        given > 0 && given <= usize::try_from(few).unwrap_or(usize::MAX),
+    )?;
+    stand.finish()
+}
+
+/// A device holds as much as its limits say, also when their number is odd and when its memory has room for more.
+///
+/// Requirement: L-012
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn larger_memory_makes_no_more_places() -> Result<(), Failure> {
+    const PLACES: [u32; 3] = [1, 3, 5];
+    /// The protocols of `everything`: those of the document and the private ones.
+    const DEFINED: u32 = 6;
+    let test = test_name!("larger_memory_makes_no_more_places");
+    for memory in [Offered::Fit, Offered::TwiceAsLarge] {
+        for few in PLACES {
+            let mut setup = everything();
+            setup.memory = memory;
+            setup.limits.max_exchanges = few;
+            setup.limits.max_exceptions = few;
+            setup.limits.max_protocols = few.saturating_add(DEFINED);
+            setup.limits.max_incoming_messages = few;
+            setup.limits.max_messages_per_sender = few;
+            fills_the_places_of_an_asker(test, &setup)?;
+            fills_the_places_of_an_answerer(test, &setup)?;
+        }
+    }
+    Ok(())
 }

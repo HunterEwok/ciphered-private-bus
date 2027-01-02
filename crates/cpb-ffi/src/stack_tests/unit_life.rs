@@ -13,7 +13,7 @@ use cpb::device::names::{KeyLocation, Role};
 use cpb::owner_key::{owner_key_pair_lengths, owner_key_seed_length, owner_signature_length};
 use cpb::status::Status;
 
-use super::watching::{Left, Piece, Seen, on_own_stack, secrets, watch};
+use super::unit_watching::{Left, Piece, Seen, on_own_stack, secrets, watch};
 use crate::core_api::*;
 use crate::device_tests::*;
 use crate::made_group_tests::*;

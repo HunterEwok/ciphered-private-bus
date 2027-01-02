@@ -9,10 +9,24 @@
 //! The numbers of `crates/cpb/src/stack.rs` are those of the profiles `release` and `microcontroller`, so the tests
 //! run in these only.
 
-#[cfg(all(feature = "host", feature = "key-in-library", target_arch = "x86_64", not(miri), not(debug_assertions)))]
-mod life;
-#[cfg(all(feature = "host", feature = "key-in-library", target_arch = "x86_64", not(miri), not(debug_assertions)))]
-mod watching;
+#[cfg(all(
+    test,
+    feature = "host",
+    feature = "key-in-library",
+    target_arch = "x86_64",
+    not(miri),
+    not(debug_assertions)
+))]
+mod unit_life;
+#[cfg(all(
+    test,
+    feature = "host",
+    feature = "key-in-library",
+    target_arch = "x86_64",
+    not(miri),
+    not(debug_assertions)
+))]
+mod unit_watching;
 
 #[cfg(all(
     feature = "host",
@@ -21,7 +35,7 @@ mod watching;
     not(miri),
     not(debug_assertions)
 ))]
-pub(crate) use watching::{make_public, watched};
+pub(crate) use unit_watching::{make_public, watched};
 
 /// Names a part of a message or record public, which nothing asks for in this build.
 #[cfg(not(all(

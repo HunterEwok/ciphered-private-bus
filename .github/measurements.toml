@@ -385,7 +385,7 @@ growth_limit_percent = 1
 # reason = "what the instructions are for"
 
 [[speed.accepted_growth]]
-operations = ["packet of 16 bytes, suite 0x0001"]
+operations = ["packet of 16 bytes, suite 0x0001", "packet of 1024 bytes, suite 0x0001"]
 percent = 2
 reason = "each crate is compiled in one piece, as it is when its stack is measured, for which some take more instructions"
 

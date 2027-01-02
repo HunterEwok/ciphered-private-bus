@@ -5,33 +5,52 @@
 
 #![allow(unsafe_code, reason = "the test calls the exported functions with the pointers it makes")]
 
+use core::slice;
 use std::collections::HashSet;
 
 use cpb::codec::{CipherSuite, REGISTERED_SUITES};
 use cpb::crypto::suite_crypto;
-use cpb::device::names::{KeyLocation, Role};
+use cpb::device::names::{KeyLocation, RecordKind, Role};
+use cpb::device::transmit::DESTINATION_APPLICATION;
 use cpb::owner_key::{owner_key_pair_lengths, owner_key_seed_length, owner_signature_length};
 use cpb::status::Status;
 
-use super::watching::{Left, Piece, Seen, on_own_stack, secrets, watch};
+use super::watching::{Left, Piece, Seen, make_public, on_own_stack, secrets, watch};
 use crate::core_api::*;
 use crate::device_tests::*;
+use crate::host_api::{cpb_core_cancel_suspension, cpb_core_certify_group_state, cpb_core_suspend_member};
 use crate::made_group_tests::*;
-use crate::manage_api::{cpb_core_draft_begin, cpb_core_draft_remove_member};
+use crate::manage_api::{
+    cpb_core_draft_begin, cpb_core_draft_remove_member, cpb_core_sign_group_closure, cpb_core_take_group_copy,
+    cpb_core_update_owner_key,
+};
+use crate::manage_tests::life::sign;
 use crate::owner_key_api::{cpb_make_owner_key_pair, cpb_make_owner_key_pair_from_seed, cpb_sign_with_owner_key};
 use crate::repeated_announcement_tests::type_short_code;
+use crate::session_api::{Transmit, cpb_core_poll_transmit};
 use crate::transfer_api::{cpb_core_open_transfer, cpb_core_send_data};
 
 /// The device bootstrapped with a short code.
 const THIRD: usize = 2;
 /// The room of each core for what the test drives.
-const LIMITS: CoreLimits = CoreLimits { max_admission_requests: 1, max_bootstrapping_codes: 1, ..GROUP_LIMITS };
+const LIMITS: CoreLimits = CoreLimits {
+    kept_owner_key_updates: KEPT_UPDATES,
+    max_hosted_epochs: KEPT_UPDATES,
+    max_admission_requests: 1,
+    max_bootstrapping_codes: 1,
+    ..GROUP_LIMITS
+};
+/// The owner key updates that each core keeps: that of the test, and one more that a host leaves to the device that
+/// takes its group copy.
+const KEPT_UPDATES: u32 = 2;
 /// The name of each new device, and the lines that they get.
 const NAME: &[u8] = b"kitchen lamp";
 const OTHER_LINE: u16 = 1;
 const THIRD_LINE: u16 = 2;
-/// The first bytes of the candidates of the owner key and of the recovery key.
-const OWNER_KEYS: [u8; 2] = [0x20, 0x28];
+/// The first bytes of the candidates of the owner key, and of the recovery keys of the first epoch and of the next.
+const OWNER_KEYS: [u8; 3] = [0x20, 0x28, 0x30];
+/// The epoch after the change of the owner key.
+const NEXT_EPOCH: u16 = 1;
 /// The application protocol and the length of the transfer, and how many of its packets are sent.
 const PROTOCOL: u16 = 9;
 const TRANSFER_LENGTH: u32 = 128;
@@ -211,6 +230,79 @@ fn send_a_transfer(life: &mut Life, devices: &[Device], receiver: usize) {
     }
 }
 
+/// The host suspends `member`, and lifts the suspension.
+fn suspend_and_lift(life: &mut Life, devices: &[Device], member: usize) {
+    let (host, suspended) = (devices[HOST].core, devices[member].reference);
+    life.erases_some("the host suspends a device", || {
+        // SAFETY: the core is live and the reference is the test's, here and below.
+        ok(unsafe { cpb_core_suspend_member(host, TIME, &raw const suspended) });
+        store_all(host);
+    });
+    life.settle("the group takes a suspension", devices);
+    assert!(state_of(devices[member].core).suspended);
+    life.erases_some("the host lifts a suspension", || {
+        // SAFETY: as above.
+        unsafe {
+            ok(cpb_core_cancel_suspension(host, TIME, &raw const suspended));
+            ok(cpb_core_certify_group_state(host, TIME));
+        }
+        store_all(host);
+    });
+    life.settle("the group takes the end of a suspension", devices);
+    assert!(!state_of(devices[member].core).suspended);
+}
+
+/// The group owner changes the owner key on the host, and `member` learns of it from a group copy.
+fn change_the_owner_key(life: &mut Life, devices: &[Device], member: usize, keys: &[(Vec<u8>, Vec<u8>)]) {
+    let [(_, _), (_, recovery), (_, next)] = keys else { panic!("the change needs two recovery keys") };
+    let (host, member) = (devices[HOST].core, devices[member].core);
+    let records = life.erases_some("a change of the owner key", || {
+        // SAFETY: the core is live and the bytes are the test's, here and below.
+        ok(unsafe {
+            cpb_core_update_owner_key(host, TIME, recovery.as_ptr(), recovery.len(), next.as_ptr(), next.len())
+        });
+        store_all(host);
+        sign(host, keys);
+        written_records(host)
+    });
+    let is_copy = |(kind, _): &(u32, Vec<u8>)| *kind == RecordKind::GroupCopy.value();
+    let (_, copy) = records.into_iter().rfind(is_copy).unwrap();
+    let length = u64::try_from(copy.len()).unwrap();
+    life.erases_some("a group copy", || {
+        // SAFETY: as above.
+        ok(unsafe {
+            cpb_core_take_group_copy(member, TIME, length, 0, copy.as_ptr(), copy.len(), next.as_ptr(), next.len())
+        });
+        store_all(member);
+        poll_all(member);
+    });
+    assert_eq!(state_of(member).epoch, NEXT_EPOCH);
+    life.settle("the group takes a new owner key", devices);
+}
+
+/// The group owner closes the group on `host`, which gives the group closure to the application.
+fn close(life: &mut Life, host: &Device, keys: &[(Vec<u8>, Vec<u8>)]) {
+    let [(_, _), (_, _), (_, recovery)] = keys else { panic!("the closure needs the recovery key of the epoch") };
+    life.erases_some("the closure of the group", || {
+        // SAFETY: the core is live and the bytes are the test's.
+        ok(unsafe { cpb_core_sign_group_closure(host.core, recovery.as_ptr(), recovery.len()) });
+        sign(host.core, keys);
+        let mut is_whole = false;
+        while !is_whole {
+            // SAFETY: plain data, filled by the call.
+            let mut closure: Transmit = unsafe { core::mem::zeroed() };
+            closure.struct_size = u32::try_from(size_of::<Transmit>()).unwrap();
+            // SAFETY: the core is live and the structure is the test's.
+            ok(unsafe { cpb_core_poll_transmit(host.core, &raw mut closure) });
+            assert_eq!(closure.destination.kind, DESTINATION_APPLICATION);
+            // SAFETY: the core lends the part until the next call into it.
+            make_public(closure.offset, unsafe { slice::from_raw_parts(closure.part.bytes, closure.part.length) });
+            let end = closure.offset.checked_add(u64::try_from(closure.part.length).unwrap()).unwrap();
+            is_whole = end == closure.message_length;
+        }
+    });
+}
+
 #[test]
 fn no_call_leaves_a_secret_on_the_stack() {
     for suite in REGISTERED_SUITES.into_iter().filter(|suite| suite_crypto(*suite).is_some()) {
@@ -226,6 +318,7 @@ fn no_call_leaves_a_secret_on_the_stack() {
         life.settle("a bootstrapping", &devices);
         life.admit(&devices, OTHER_LINE);
         send_a_transfer(&mut life, &devices, OTHER);
+        suspend_and_lift(&mut life, &devices, OTHER);
 
         if suite.lengths().short_code_digits.is_some() {
             let third = device_with_key(suite, THIRD, LIMITS);
@@ -236,6 +329,7 @@ fn no_call_leaves_a_secret_on_the_stack() {
             life.admit(&devices, THIRD_LINE);
         }
 
+        change_the_owner_key(&mut life, &devices, OTHER, &keys);
         let (host, removed) = (&devices[HOST], devices[OTHER].reference);
         life.erases_some("the host removes a device", || {
             // SAFETY: the core is live and the reference is the test's.
@@ -250,6 +344,7 @@ fn no_call_leaves_a_secret_on_the_stack() {
         ok(life.erases("a session again", || unsafe { cpb_core_start_session(devices[OTHER].core, TIME) }));
         life.settle("a device stops", &devices);
         assert_eq!(state_of(devices[OTHER].core).role, Role::Stopped.value());
+        close(&mut life, host, &keys);
         life.check();
         for device in &devices {
             // SAFETY: the core is live.

@@ -390,7 +390,7 @@ fn a_new_group_state_starts_with_no_suspensions_and_no_key_revocations() {
     assert!(!marks.suspended && !marks.key_revoked);
     // The acceptance reports the change; the next certificate reports from no marks.
     nodes[FIRST].take_events();
-    let kinds: Vec<u32> = nodes[FIRST].events.iter().map(|event| event.kind()).collect();
+    let kinds: Vec<u32> = nodes[FIRST].events.iter().map(Event::kind).collect();
     assert_eq!(kinds, [EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_GROUP_DISPLAY_NAMES]);
     // To the host the member sends as after its start.
     let host = nodes[HOST].device();

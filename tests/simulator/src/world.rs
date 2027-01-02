@@ -135,6 +135,11 @@ pub enum Happening {
         /// The request.
         store_id: u32,
     },
+    /// The application answers store requests one after another, and takes what the core gives only after the last.
+    AnswersStores {
+        /// How many.
+        requests: usize,
+    },
     /// What became of a store request that waited when the power failed.
     StoreAfterPowerLoss {
         /// The request.
@@ -1351,6 +1356,7 @@ impl World {
         let cuts = self.power_cuts;
         if matches!(participant, Participant::Device(_)) {
             self.asked_at_once.push((self.stores_answered, stores.len()));
+            self.log(participant, Happening::AnswersStores { requests: stores.len() });
         }
         for store in stores {
             self.answer_store(participant, store)?;
@@ -1388,7 +1394,10 @@ impl World {
             && !self.left_unconfirmed.iter().any(|(device, kind)| *device == position && kind.0 == store.name.kind)
     }
 
+    /// Takes what a device gave; gives its store requests, which the application has still to answer. A signature brings
+    /// about more of them, and the power may fail at one: then those given here are lost with the core that made them.
     fn take_device_outputs(&mut self, position: usize, outputs: Outputs) -> Result<Vec<StoreRequest>, String> {
+        let cuts = self.power_cuts;
         let participant = Participant::Device(position);
         let address = self.devices.get(position).map(|device| device.address.clone()).unwrap_or_default();
         for store in &outputs.stores {
@@ -1424,6 +1433,9 @@ impl World {
         }
         for request in outputs.signature_requests {
             self.ask_signer(participant, request)?;
+            if self.power_cuts != cuts {
+                return Ok(Vec::new());
+            }
         }
         Ok(outputs.stores)
     }

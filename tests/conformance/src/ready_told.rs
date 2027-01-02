@@ -6,7 +6,8 @@
 //! that session, and so not at all while the record waits or when its write failed.
 //!
 //! An application can be slow: an event that it takes now may be older than that request. So only a session that
-//! begins when the application had taken every event is judged.
+//! begins when the application had taken every event is judged, and none that it finds asked for after it has answered
+//! several store requests in a row: the first can have made the device ready, and a later one brought about the session.
 
 use std::collections::BTreeMap;
 
@@ -21,6 +22,8 @@ use crate::owed::Finding;
 enum Told {
     /// Every event so far.
     All,
+    /// Every event, before it answered several store requests in a row.
+    AllBeforeAnswers,
     /// The next session was asked for after every event, and its start is not told.
     NoSession,
     /// Events may wait in the core.
@@ -53,6 +56,10 @@ impl ReadyTold {
                 // A core that begins has no event yet.
                 Happening::Places(_) => *told = Told::All,
                 Happening::PowerLost => *told = Told::Unknown,
+                // What came of the answers before these is taken.
+                Happening::AnswersStores { requests } if matches!(told, Told::All | Told::AllBeforeAnswers) => {
+                    *told = if *requests > 1 { Told::AllBeforeAnswers } else { Told::All };
+                }
                 Happening::StoreAsked { name, .. }
                     if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 && *told == Told::All =>
                 {
@@ -72,8 +79,16 @@ impl ReadyTold {
                         observed: format!("device {position}: CPB_EVENT_READY before CPB_EVENT_SESSION_STARTED"),
                     });
                 }
+                Happening::StoreAsked { name, .. }
+                    if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0
+                        && *told == Told::AllBeforeAnswers =>
+                {
+                    *told = Told::Unknown;
+                }
                 // A call can make an event that waits while a record is asked for.
-                Happening::Delivered { .. } if *told == Told::All => *told = Told::Unknown,
+                Happening::Delivered { .. } if matches!(told, Told::All | Told::AllBeforeAnswers) => {
+                    *told = Told::Unknown;
+                }
                 _ => {}
             }
         }
@@ -82,7 +97,7 @@ impl ReadyTold {
     /// The application of a device has taken every event.
     pub fn rests(&mut self, device: usize) {
         let told = self.devices.entry(device).or_default();
-        if *told == Told::Unknown {
+        if matches!(told, Told::Unknown | Told::AllBeforeAnswers) {
             *told = Told::All;
         }
     }
@@ -90,7 +105,7 @@ impl ReadyTold {
     /// The application of a device leaves its events in the core: one that any call makes may wait there.
     fn leaves_events(&mut self, device: usize) {
         let told = self.devices.entry(device).or_default();
-        if *told == Told::All {
+        if matches!(told, Told::All | Told::AllBeforeAnswers) {
             *told = Told::Unknown;
         }
     }
@@ -150,6 +165,21 @@ mod tests {
         assert!(
             !is_right(&[asks_for_a_session(), asks_for_a_session(), event(ready)]),
             "ready when the first write failed"
+        );
+    }
+
+    #[test]
+    fn an_event_that_an_earlier_answer_brought_about_is_not_judged() {
+        let (started, ready) = (cpb_event_kind::CPB_EVENT_SESSION_STARTED, cpb_event_kind::CPB_EVENT_READY);
+        let answers = |requests| entry(Happening::AnswersStores { requests });
+        assert!(
+            is_right(&[answers(2), asks_for_a_session(), event(ready), event(started)]),
+            "the first answer can have made the device ready, and the second brought about the session"
+        );
+        assert!(!is_right(&[answers(1), asks_for_a_session(), event(ready)]), "one answer alone");
+        assert!(
+            !is_right(&[answers(2), answers(1), asks_for_a_session(), event(ready)]),
+            "every event was taken before the last answer"
         );
     }
 

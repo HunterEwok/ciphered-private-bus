@@ -21,16 +21,19 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, Member, SETTLE_STEPS, approve_held_devices_in_flight, begin_member_sessions,
     group_with_members, hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
 };
+use cpb_conformance::manage::approve_draft;
 use cpb_conformance::observe::{
     AnnouncedSession, announced_session, asks_to_store, confirm_all_but_the_certificate, deliver_holding, names_kind,
     require_suites, required, suite_lengths, supported_suites,
 };
+use cpb_conformance::runs::run_suite;
 use cpb_conformance::states::message_kind;
+use cpb_conformance::without_room::deadline_of;
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{AfterPowerLoss, Record, RecordName};
-use cpb_simulator::world::Happening;
+use cpb_simulator::world::{Happening, RecordFault, StoreFault};
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind};
 
@@ -722,4 +725,46 @@ fn a_suspension_takes_effect_when_its_certificate_is_written() -> Result<(), Fai
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The records of an approval that ends a session: the boot count of the next one, and the approved change.
+const ASKED_AT_ONCE: usize = 2;
+
+/// The group owner approves a change at a time after the end of the session lifetime, so that the host asks for the
+/// signature and for the boot count of its next session at once. Its power fails at the record of the approved change,
+/// while the signature is given: the host starts again from the records it was given back, no request of the core that
+/// is gone is answered to it, and it takes the change when it is approved again.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn power_lost_at_an_approval_that_ends_a_session() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/power_loss.rs::power_lost_at_an_approval_that_ends_a_session";
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, run_suite(TEST)?)?;
+    let host = group.host.device;
+    let before = state_of(&mut world, host)?.group_state_number;
+    let call = world.draft_begin(host)?;
+    step_ok(&world, TEST, "api.md 8.3", call)?;
+    let deadline = deadline_of(&world, host).ok_or("the session has no deadline")?;
+    world.now = world.now.max(deadline);
+    let kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
+    let fault = StoreFault::PowerLostBefore;
+    world.planned_record_fault = Some(RecordFault { devices: vec![host], kind, is_deletion: false, fault });
+    let mark = world.mark();
+    let _ = approve_draft(&mut world, &group, host)?;
+    settle_network(&mut world, TEST)?;
+    let entries = world.history.get(mark..).unwrap_or_default();
+    let losses = entries.iter().filter(|entry| matches!(entry.happening, Happening::PowerLost)).count();
+    let before_it = entries.iter().take_while(|entry| !matches!(entry.happening, Happening::PowerLost));
+    let asked = before_it.filter(|entry| matches!(entry.happening, Happening::StoreAsked { .. })).count();
+    rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
+    let after = state_of(&mut world, host)?.group_state_number;
+    step(
+        &world,
+        TEST,
+        "api.md 3.1, 5.2",
+        "a host that loses its power while two of its records are asked for, one of them the approved change, starts \
+         again without either, and takes the change when it is approved again",
+        &format!("{losses} losses of power with {asked} requests; group state {before} before and {after} after"),
+        losses == 1 && asked == ASKED_AT_ONCE && after == before.saturating_add(1),
+    )
 }

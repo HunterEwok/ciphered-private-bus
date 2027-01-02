@@ -121,22 +121,25 @@ fn codes_of_other_lengths(whole: &[u8]) -> Vec<Vec<u8>> {
 fn what_the_host_cannot_read_opens_nothing() -> Result<(), Failure> {
     let test = test_name!("what_the_host_cannot_read_opens_nothing");
     let digits = short_code_digits()?;
-    let mut scene = Scene::plain(test, SEED, roomy_host())?;
-    let (device, shown) = scene.device_with_code(CodeKind::Device)?;
-    let (_, another) = scene.device_with_code(CodeKind::Device)?;
-    let open = scene.is_taken((&["MS-006"], "3.1"), REQUESTER, &shown.conveyed())?;
-    let rows = ["MS-001", "MS-004", "MS-007", "MS-019", "ML-009", "ML-011", "ML-015", "ML-016", "ML-029"];
-    for (body, error) in shapeless_bodies(digits) {
-        scene.is_refused((&rows, "3, 3.1, 3.5"), REQUESTER, &body, error)?;
+    for kind in code_kinds()? {
+        let mut scene = Scene::plain(test, SEED, roomy_host())?;
+        let (device, shown) = scene.device_with_code(kind)?;
+        let (_, another) = scene.device_with_code(CodeKind::Device)?;
+        let open = scene.is_taken((&["MS-006"], "3.1"), REQUESTER, &shown.conveyed())?;
+        let rows = ["MS-001", "MS-004", "MS-007", "MS-019", "ML-009", "ML-011", "ML-015", "ML-016", "ML-029"];
+        for (body, error) in shapeless_bodies(digits) {
+            scene.is_refused((&rows, "3, 3.1, 3.5"), REQUESTER, &body, error)?;
+        }
+        let whole = another.conveyed().write();
+        for body in [bodies_without_a_code(digits), damaged_codes(&whole), codes_of_other_lengths(&whole)].concat() {
+            let rows = ["MS-007", "ML-011", "ML-014", "ML-032"];
+            scene.is_refused((&rows, "3.1, 3.5, 7"), REQUESTER, &body, code::MALFORMED_REQUEST)?;
+        }
+        scene.is_in_state((&["ML-001"], "3.3, 4.2"), REQUESTER, open, &[state::OPEN])?;
+        scene.opens((&["MS-007"], "3.1"), device, &shown, true)?;
+        scene.stand.finish()?;
     }
-    let whole = another.conveyed().write();
-    for body in [bodies_without_a_code(digits), damaged_codes(&whole), codes_of_other_lengths(&whole)].concat() {
-        let rows = ["MS-007", "ML-011", "ML-014", "ML-032"];
-        scene.is_refused((&rows, "3.1, 3.5, 7"), REQUESTER, &body, code::MALFORMED_REQUEST)?;
-    }
-    scene.is_in_state((&["ML-001"], "3.3, 4.2"), REQUESTER, open, &[state::OPEN])?;
-    scene.opens((&["MS-007"], "3.1"), device, &shown, true)?;
-    scene.stand.finish()
+    Ok(())
 }
 
 /// Every number with as many digits as the cipher suite has is a short code but the three kinds the format leaves out.

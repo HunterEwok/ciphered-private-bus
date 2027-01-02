@@ -62,6 +62,9 @@ packet of the format and holds the cryptography of the six cipher suites. The co
 device on top of them runs the sessions, pipes and transfers of group members, and on the host also
 bootstrapping, updates of the group state, owner key updates and group closure.
 
+To try the bus in two terminals of one computer, or on two computers, see the example application
+[cpb-tcp-example](crates/cpb-tcp-example/README.md).
+
 ## Repository layout
 
 | Path | Contents | License |

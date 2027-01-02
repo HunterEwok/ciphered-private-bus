@@ -251,6 +251,10 @@ int cpb_header_test(void)
         cpb_core *, uint64_t, uint32_t) =
         cpb_core_revoke_bootstrapping_code;
     (void)cpb_core_revoke_bootstrapping_code_pointer;
+    cpb_status (*cpb_core_set_code_note_pointer)(
+        cpb_core *, uint32_t, const uint8_t *, size_t) =
+        cpb_core_set_code_note;
+    (void)cpb_core_set_code_note_pointer;
     cpb_status (*cpb_core_create_group_pointer)(
         cpb_core *, cpb_cipher_suite, const uint8_t *, size_t, const uint8_t *, size_t) =
         cpb_core_create_group;

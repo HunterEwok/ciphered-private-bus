@@ -17,7 +17,7 @@ use cpb::status::Status;
 
 use crate::bootstrap_api::{
     cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code, cpb_core_issue_device_bootstrapping_code,
-    cpb_core_revoke_bootstrapping_code, cpb_core_start_bootstrapping,
+    cpb_core_revoke_bootstrapping_code, cpb_core_set_code_note, cpb_core_start_bootstrapping,
 };
 use crate::core_api::CoreHandle;
 use crate::manage_api::{cpb_core_drop_admission_request, cpb_core_get_admission_request};
@@ -28,19 +28,22 @@ const TIME: u64 = 1_000;
 const VALID_SECONDS: u32 = 60;
 /// A number no code has.
 const NO_CODE: u32 = u32::MAX;
+/// How many functions of bootstrapping a host has.
+const HOST_FUNCTIONS: usize = 6;
 
 fn status(value: u32) -> Status {
     Status::from_value(value).unwrap()
 }
 
 /// What each function of a host gives for `core` and null pointers.
-fn host_functions(core: *mut CoreHandle) -> [Status; 5] {
+fn host_functions(core: *mut CoreHandle) -> [Status; HOST_FUNCTIONS] {
     // SAFETY: `core` is null or live, and every other pointer is null.
     unsafe {
         [
             cpb_core_issue_bootstrapping_code(core, TIME, VALID_SECONDS, null(), null_mut(), 0, null_mut(), null_mut()),
             cpb_core_accept_bootstrapping_code(core, TIME, VALID_SECONDS, null(), 0, null_mut()),
             cpb_core_revoke_bootstrapping_code(core, TIME, NO_CODE),
+            cpb_core_set_code_note(core, NO_CODE, null(), 0),
             cpb_core_get_admission_request(core, 0, null_mut()),
             cpb_core_drop_admission_request(core, null(), 0),
         ]
@@ -51,7 +54,7 @@ fn host_functions(core: *mut CoreHandle) -> [Status; 5] {
 #[test]
 fn a_function_of_a_host_answers_not_built_in_a_build_without_the_host_part() {
     let expected = if cfg!(feature = "host") { Status::InvalidArgument } else { Status::NotBuilt };
-    assert_eq!(host_functions(null_mut()), [expected; 5]);
+    assert_eq!(host_functions(null_mut()), [expected; HOST_FUNCTIONS]);
 }
 
 #[test]

@@ -27,6 +27,8 @@ pub struct AdmissionRequest<'a> {
     pub proposed_display_name: &'a [u8],
     /// The code number of its bootstrapping code, which names the request.
     pub code_number: &'a [u8],
+    /// The note the application kept with that code (`cpb_core_set_code_note`); empty if it kept none.
+    pub code_note: &'a [u8],
 }
 
 impl Core<'_> {

@@ -456,6 +456,7 @@ pub(super) fn request_record(suite: CipherSuite, order: usize) -> Vec<u8> {
         code_number: &vec![first; suite.lengths().hash],
         device_key: &key_pair_from(suite_crypto(suite).unwrap(), Signer::Device, first).1,
         proposed_display_name: DisplayName(PROPOSED_NAME),
+        code_note: &[],
     };
     let mut record = vec![0; longest_admission_request_record(suite)];
     let length = encode_admission_request(&request, &mut record).unwrap();

@@ -234,3 +234,32 @@ pub unsafe extern "C" fn cpb_core_revoke_bootstrapping_code(core: *mut CoreHandl
         }
     }
 }
+
+/// `cpb_core_set_code_note`.
+///
+/// # Safety
+///
+/// `core` is null or a handle of `cpb_core_init`, and no other call uses it meanwhile; `note` is null
+/// with a length of 0, or points to `length` bytes.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it reads caller memory")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cpb_core_set_code_note(
+    core: *mut CoreHandle,
+    code_id: u32,
+    note: *const u8,
+    length: usize,
+) -> u32 {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        let memory = memory_of(core);
+        if cfg!(feature = "host") {
+            with_core(core, |core| {
+                let note = given_bytes(memory, note, length);
+                let note = note.map_err(|status| core.refuse(boundary(status, here!())))?;
+                core.set_code_note(code_id, note)
+            })
+        } else {
+            left_out(core, None, Failure::new(Status::NotBuilt, SECTION_BOOTSTRAPPING, here!()))
+        }
+    }
+}

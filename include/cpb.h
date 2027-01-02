@@ -178,6 +178,13 @@ extern "C" {
 #define CPB_MAX_TRANSPORT_ADDRESS_LENGTH 64u
 
 /**
+ * The longest note the application of a host keeps with an open bootstrapping code, in bytes
+ * (cpb_core_set_code_note). The core does not read it; it hands it back with the admission request
+ * made with the code.
+ */
+#define CPB_MAX_CODE_NOTE_LENGTH 80u
+
+/**
  * Bytes from a random source the core needs to make its first random seed, when it holds none, and
  * cpb_make_owner_key_pair to make a key pair: 3s/2 for the security strength s of 256 bits of
  * HMAC_DRBG with SHA-256 (NIST SP 800-90C, 2.6 item 11 and 4.3.1 item 7; NIST SP 800-90A Rev. 1,
@@ -2291,6 +2298,11 @@ typedef struct cpb_admission_request {
      * copy of it (api.md 2.6).
      */
     cpb_bytes code_number;
+    /**
+     * The note the application kept with that code (cpb_core_set_code_note), also after a restart;
+     * empty if it kept none.
+     */
+    cpb_bytes code_note;
 } cpb_admission_request;
 
 /**
@@ -3273,6 +3285,30 @@ cpb_status cpb_core_enter_short_code(
  * @param code_id The number the issue, accept or enter function gave the code.
  */
 cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint32_t code_id);
+
+/**
+ * Host: keeps a note with an open bootstrapping code of any kind, in place of the one kept with it
+ * before, such as who brought the code. When a new device is bootstrapped with the code, the note
+ * is part of the record of its admission request from the first write on, and
+ * cpb_core_get_admission_request gives it back, also after a restart (format 8.5). The core does
+ * not read the note and sends it to no device; the record is not secret, so the note holds no
+ * secret. The application calls this right after the issue, accept or enter function that gave the
+ * number, before it gives the core another message: no new device can have used the code by then.
+ * The note is erased with the code, and with the admission request. CPB_STATUS_INVALID_ARGUMENT,
+ * with nothing changed, for a number of no open code, also of one that was used or has closed, and
+ * for a longer note than CPB_MAX_CODE_NOTE_LENGTH; CPB_STATUS_GROUP_CLOSED on the host after the
+ * group closure. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param code_id The number the issue, accept or enter function gave the code.
+ * @param note The note; may be NULL with a length of 0, which leaves the code without a note.
+ * @param length Its length, at most CPB_MAX_CODE_NOTE_LENGTH.
+ */
+cpb_status cpb_core_set_code_note(
+    cpb_core *core,
+    uint32_t code_id,
+    const uint8_t *note,
+    size_t length);
 
 /**
  * Creates a group on a new device, which will be its first host (format 11.2). The core makes the

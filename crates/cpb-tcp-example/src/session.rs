@@ -175,7 +175,8 @@ impl Device {
         self.work()?.into_iter().map(tell).collect()
     }
 
-    /// Tells that an address does not answer, once until the reason changes.
+    /// Tells that an address does not answer, once until the reason changes. It is no error: the other
+    /// device may simply not listen yet.
     fn tell_not_reached(&mut self, address: &str, error: io::Error) {
         let failure = Failure::system(
             format!("{address} does not answer yet. The program goes on trying."),
@@ -186,7 +187,7 @@ impl Device {
         if self.last_not_reached.insert(address.to_owned(), cause.clone()).as_ref() == Some(&cause) {
             self.errors.note(&cause);
         } else {
-            self.errors.show(&failure);
+            self.errors.tell_wait(&failure);
         }
     }
 

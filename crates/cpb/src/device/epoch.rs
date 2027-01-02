@@ -11,7 +11,6 @@
 //! certificate, opens no transfer and takes no setup packet. A host that takes such a link is the
 //! host no longer and moves as a group member ([`super::former_host`]).
 
-use super::Core;
 use super::events::Event;
 use super::failure::{Failure, here};
 use super::group::{encode_group_record, reference};
@@ -23,6 +22,7 @@ use super::session::held_group;
 use super::state::RecordsLeft;
 use super::store::{OwedRecord, StoreContent, StoreQueue};
 use super::waiting::MissingUpdates;
+use super::{Core, RecordLength};
 use crate::codec::{Element, Group, List, Number, OwnerKeyUpdate, RecoveryKey, RefHashValue, label, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::limits::next_epoch;
@@ -182,7 +182,7 @@ impl Core<'_> {
         let length =
             encode_group_record(RecordKind::Group, suite, &|sink| next.write(suite, sink), self.areas.next_group)
                 .map_err(|_| Rule::None)?;
-        self.group_records.next_group = Some(length);
+        self.group_records.next_group = RecordLength::new(length);
         Ok(next.epoch)
     }
 

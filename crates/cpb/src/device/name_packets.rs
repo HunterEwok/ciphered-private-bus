@@ -13,7 +13,6 @@
 //! name, and the other comes with the next certificate packet. The core holds a name once its record is
 //! written.
 
-use super::Core;
 use super::failure::{Failure, here};
 use super::group::{self, HeldGroup, LONGEST_SALTED_NAME, decode_group_state, decode_own_line, reference};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
@@ -23,6 +22,7 @@ use super::peers::{NameReport, Peer, peer_bytes};
 use super::receive::{Discard, Refusal};
 use super::store::{OwedRecord, StoreContent, StoreQueue};
 use super::transmit::Destination;
+use super::{Core, RecordLength};
 use crate::codec::{
     DisplayNamePacketContent, Element, Label, NamedParty, Number, PacketContent, Reader, RefHashValue, SaltedName,
     SliceWriter, label,
@@ -171,7 +171,7 @@ impl Core<'_> {
 
     /// `group_name_hash` of the group state held.
     fn held_group_name_hash(&self) -> Result<NameHash, Failure> {
-        let record = self.group_records.group_state.and_then(|length| self.areas.group_state.get(..length));
+        let record = self.group_records.group_state.and_then(|length| length.record_in(self.areas.group_state));
         let record = decode_group_state(record.ok_or_else(|| internal(here!()))?, &self.config);
         kept_name_hash(record.map_err(|_| internal(here!()))?.state.group_name_hash)
     }
@@ -213,8 +213,8 @@ impl Core<'_> {
             _ => (&mut *self.areas.own_line, &mut self.group_records.own_line),
         };
         let without_name = length.ok_or_else(|| internal(here!()))?;
-        *length =
-            Some(group::put_name_in_record(kind, held.suite, name, area, without_name).map_err(|_| internal(here!()))?);
+        let with_name = group::put_name_in_record(kind, held.suite, name, area, without_name.get());
+        *length = RecordLength::new(with_name.map_err(|_| internal(here!()))?);
         *owed = OwedRecord::Owed;
         self.name_records.of = Some(RecordsOf::new(&held));
         self.advance_name_records()
@@ -226,7 +226,7 @@ impl Core<'_> {
         let (suite, crypto) = self.group_crypto().map_err(|_| Rule::None)?;
         let next = self.areas.next_group_state.get(..length).ok_or(Rule::None)?;
         let next = decode_group_state(next, &self.config).map_err(|_| Rule::None)?;
-        let held = self.group_records.group_state.and_then(|length| self.areas.group_state.get(..length));
+        let held = self.group_records.group_state.and_then(|length| length.record_in(self.areas.group_state));
         let held_name = held.and_then(|record| decode_group_state(record, &self.config).ok()?.group_name);
         let Some(name) = held_name.filter(|_| next.group_name.is_none()) else { return Ok(length) };
         if !names_hash_to(crypto, label::GROUP_NAME, &name, next.state.group_name_hash)? {
@@ -334,11 +334,11 @@ impl Core<'_> {
         let (suite, _) = self.group_crypto()?;
         let name = match named_party {
             NamedParty::Group => {
-                let record = self.group_records.group_state.and_then(|length| self.areas.group_state.get(..length));
+                let record = self.group_records.group_state.and_then(|length| length.record_in(self.areas.group_state));
                 record.and_then(|record| decode_group_state(record, &self.config).ok()?.group_name)
             }
             NamedParty::Sender => {
-                let record = self.group_records.own_line.and_then(|length| self.areas.own_line.get(..length));
+                let record = self.group_records.own_line.and_then(|length| length.record_in(self.areas.own_line));
                 record.and_then(|record| decode_own_line(record, &self.config).ok()?.name)
             }
             NamedParty::Receiver => {

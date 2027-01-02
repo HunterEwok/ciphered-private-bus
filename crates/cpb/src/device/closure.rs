@@ -117,7 +117,8 @@ impl Core<'_> {
             };
             let last = epoch >= held.epoch;
             let message = if last {
-                let record = self.group_records.group_closure.and_then(|length| self.areas.group_closure.get(..length));
+                let record =
+                    self.group_records.group_closure.and_then(|length| length.record_in(self.areas.group_closure));
                 let record = record.ok_or_else(|| internal(here!()))?;
                 Some(decode_group_closure(record, &self.config).map_err(|_| internal(here!()))?.1)
             } else {

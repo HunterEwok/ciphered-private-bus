@@ -358,8 +358,12 @@ pub(super) fn check_one_group(
 
 /// The Group of the group state whose record, of `length` bytes, is in `area`: the one held, or that
 /// of an earlier epoch while the core holds no group state of its own (format 6.5).
-pub(super) fn state_group<'a>(area: &'a [u8], length: Option<usize>, config: &Config) -> Result<Group<'a>, Failure> {
-    let bytes = length.and_then(|length| area.get(..length)).ok_or_else(|| internal(here!()))?;
+pub(super) fn state_group<'a>(
+    area: &'a [u8],
+    length: Option<super::RecordLength>,
+    config: &Config,
+) -> Result<Group<'a>, Failure> {
+    let bytes = length.and_then(|length| length.record_in(area)).ok_or_else(|| internal(here!()))?;
     decode_group_state(bytes, config).map(|record| record.state.group()).map_err(|_| internal(here!()))
 }
 

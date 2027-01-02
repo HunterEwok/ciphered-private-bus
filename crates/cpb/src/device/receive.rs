@@ -468,7 +468,7 @@ impl Core<'_> {
         let bytes = self
             .group_records
             .own_line
-            .and_then(|length| self.areas.own_line.get(..length))
+            .and_then(|length| length.record_in(self.areas.own_line))
             .ok_or_else(|| internal(here!()))?;
         let line = group::decode_own_line(bytes, &self.config).map_err(|_| internal(here!()))?.line;
         Ok((line, held.line_count))
@@ -1002,7 +1002,7 @@ impl Core<'_> {
         let state_bytes = self
             .group_records
             .group_state
-            .and_then(|length| self.areas.group_state.get(..length))
+            .and_then(|length| length.record_in(self.areas.group_state))
             .ok_or_else(|| internal(here!()))?;
         let state = group::decode_group_state(state_bytes, &self.config).map_err(|_| internal(here!()))?.state;
         group::proven_line_leads_to_root(crypto, line, &state)
@@ -1034,7 +1034,7 @@ impl Core<'_> {
                 let bytes = self
                     .group_records
                     .host_line
-                    .and_then(|length| areas.host_line.get(..length))
+                    .and_then(|length| length.record_in(areas.host_line))
                     .ok_or_else(|| internal(here!()))?;
                 host_line = group::decode_host_line(bytes, &self.config).map_err(|_| internal(here!()))?.line;
                 host_line.line.line.member_key

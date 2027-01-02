@@ -404,7 +404,7 @@ fn a_certificate_suspends_and_revokes_and_a_later_one_lifts_both() {
 
 /// A line packet of node `from` to node `to`, sealed under their pipe.
 fn line_packet_of(nodes: &mut [Node<'_>], from: usize, to: usize) -> Vec<u8> {
-    let records = nodes[from].core.group_records.own_line.unwrap();
+    let records = nodes[from].core.group_records.own_line.unwrap().get();
     let own_line = nodes[from].core.areas.own_line[..records].to_vec();
     let record = super::group::decode_own_line(&own_line, nodes[from].core.config()).unwrap();
     let content =
@@ -975,7 +975,7 @@ fn a_packet_waits_for_room_in_the_table_of_events_only_when_its_key_may_be_dropp
 
 /// The own line record of node `from`.
 fn own_line_of(nodes: &[Node<'_>], from: usize) -> Vec<u8> {
-    let length = nodes[from].core.group_records.own_line.unwrap();
+    let length = nodes[from].core.group_records.own_line.unwrap().get();
     nodes[from].core.areas.own_line[..length].to_vec()
 }
 

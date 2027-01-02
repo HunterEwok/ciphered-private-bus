@@ -23,7 +23,7 @@ use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel, StopReason};
 use super::peers::Answer;
 use super::pipes::AnswerStage;
-use super::{Core, Phase};
+use super::{Core, Phase, RecordLength};
 use crate::codec::{
     CipherSuite, EncodeError, Group, MessageKind, Number, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
 };
@@ -174,11 +174,11 @@ pub(crate) fn signature_content_length(suite: CipherSuite, to_be_signed: usize) 
 /// The Group of the record of the group the core holds.
 pub(super) fn held_group<'a>(
     area: &'a [u8],
-    length: Option<usize>,
+    length: Option<RecordLength>,
     config: &super::config::Config,
 ) -> Result<Group<'a>, Failure> {
     let internal = || Failure::new(Status::Internal, SECTION_SESSION, here!());
-    let bytes = length.and_then(|length| area.get(..length)).ok_or_else(internal)?;
+    let bytes = length.and_then(|length| length.record_in(area)).ok_or_else(internal)?;
     group::decode_group(bytes, config).map(|(_, group)| group).map_err(|_| internal())
 }
 

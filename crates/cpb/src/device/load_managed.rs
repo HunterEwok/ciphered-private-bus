@@ -28,7 +28,7 @@ use super::manage::{Change, ProofHeld, Step, Subject, WithoutState};
 use super::manage_records::Leftover;
 use super::names::{Rule, StopReason};
 use super::store::RecordPlace;
-use super::{Core, DeviceKey, Phase};
+use super::{Core, DeviceKey, Phase, RecordLength};
 use crate::codec::{CipherSuite, Group, GroupState, Number, split_signature};
 use crate::crypto::suite_crypto;
 use crate::signed::verify_group_state;
@@ -84,7 +84,7 @@ impl Core<'_> {
         let Some((length, _)) = self.group_records.approved_change.zip(HostPart::OF_THIS_BUILD) else {
             return Ok(None);
         };
-        let record = self.areas.approved.get(..length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.approved.get(..length.get()).ok_or_else(|| internal(here!()))?;
         // The records were read alone when they were given back.
         let (suite, change) = decode_approved_change(record, &self.config).map_err(|_| internal(here!()))?;
         Ok(self.is_own_suite(suite).then_some(change))
@@ -95,7 +95,7 @@ impl Core<'_> {
         let Some((length, _)) = self.group_records.recovery_key_proof.zip(HostPart::OF_THIS_BUILD) else {
             return Ok(None);
         };
-        let record = self.areas.recovery_key_proof.get(..length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.recovery_key_proof.get(..length.get()).ok_or_else(|| internal(here!()))?;
         let kept = decode_recovery_key_proof(record, &self.config).map_err(|_| internal(here!()))?;
         Ok(self.is_own_suite(kept.suite).then_some((kept.proof.group, kept.made_here)))
     }
@@ -126,7 +126,7 @@ impl Core<'_> {
         let Some((length, _)) = self.group_records.full_group_state.zip(HostPart::OF_THIS_BUILD) else {
             return Ok(None);
         };
-        let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.full_group_state.get(..length.get()).ok_or_else(|| internal(here!()))?;
         let (_, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
         let message = record.get(super::group::with_header(0)..).ok_or_else(|| internal(here!()))?;
         Ok(Some((message, full.group_state)))
@@ -161,7 +161,7 @@ impl Core<'_> {
     /// verifies with (format 6.9).
     fn check_given_change(&self) -> Result<(), Failure> {
         let Some(length) = self.group_records.group else { return Ok(()) };
-        let record = self.areas.group.get(..length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.group.get(..length.get()).ok_or_else(|| internal(here!()))?;
         let (suite, group) = super::group::decode_group(record, &self.config).map_err(|_| internal(here!()))?;
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
         if names_its_confirming_key(crypto, &group)? {
@@ -210,7 +210,7 @@ impl Core<'_> {
         let mut latest = None;
         for (lengths, areas) in sets {
             if super::whole_generation(&self.config, lengths, areas)?.is_some() {
-                let record = lengths.0.and_then(|length| areas.0.get(..length)).ok_or_else(|| internal(here!()))?;
+                let record = lengths.0.and_then(|length| length.record_in(areas.0)).ok_or_else(|| internal(here!()))?;
                 let state = decode_group_state(record, &self.config).map_err(|_| internal(here!()))?.state;
                 latest = latest.max(Some((state.group().epoch, state.group_state_number)));
             }
@@ -319,7 +319,7 @@ impl Core<'_> {
             }
             GivenRole::WithoutState => self.take_without_state(key).map(|()| true),
             GivenRole::NewHost => {
-                let group = self.group_records.group.and_then(|length| self.areas.group.get(..length));
+                let group = self.group_records.group.and_then(|length| length.record_in(self.areas.group));
                 let (suite, group) = super::group::decode_group(group.ok_or_else(|| internal(here!()))?, &self.config)
                     .map_err(|_| internal(here!()))?;
                 let epoch = group.epoch;
@@ -333,7 +333,7 @@ impl Core<'_> {
     /// Takes the records of a host without a group state.
     fn take_without_state(&mut self, key: DeviceKey) -> Result<(), Failure> {
         let part = HostPart::required(here!())?;
-        let group = self.group_records.group.and_then(|length| self.areas.group.get(..length));
+        let group = self.group_records.group.and_then(|length| length.record_in(self.areas.group));
         let (suite, group) = super::group::decode_group(group.ok_or_else(|| internal(here!()))?, &self.config)
             .map_err(|_| internal(here!()))?;
         if suite != key.suite {
@@ -365,7 +365,7 @@ impl Core<'_> {
     /// updates lead from, as far as they are kept, and is signed by the group owner.
     fn check_given_full_state(&self, suite: CipherSuite) -> Result<(), Failure> {
         let Some(length) = self.group_records.full_group_state else { return Ok(()) };
-        let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.full_group_state.get(..length.get()).ok_or_else(|| internal(here!()))?;
         let (given, full, state) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
         let named = full.group_state.group();
         if given != suite {
@@ -435,7 +435,7 @@ impl Core<'_> {
     /// Holds the recovery key proof given back.
     fn take_given_proof(&mut self) -> Result<(), Failure> {
         let made_here = self.given_proof()?.map(|(_, made_here)| made_here);
-        let length = self.group_records.recovery_key_proof.take();
+        let length = self.group_records.recovery_key_proof.take().map(RecordLength::get);
         let held = length.zip(made_here).zip(HostPart::OF_THIS_BUILD);
         self.management.proof = held.map(|((length, made_here), part)| ProofHeld { length, made_here, part });
         Ok(())
@@ -447,7 +447,8 @@ impl Core<'_> {
         let Some(length) = self.group_records.approved_change.take() else { return Ok(()) };
         match stands {
             Some(GivenChange::Follows(subject)) => {
-                self.management.change = Some(Change::at(HostPart::required(here!())?, subject, Step::Copying, length));
+                self.management.change =
+                    Some(Change::at(HostPart::required(here!())?, subject, Step::Copying, length.get()));
             }
             _ => self.management.leftovers.add(Leftover::Approved, true),
         }

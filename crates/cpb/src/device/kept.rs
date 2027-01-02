@@ -28,7 +28,6 @@
 //! Group aside, which is the one held, until it knows the updates given back, and then has the same
 //! Group make room for it.
 
-use super::Core;
 use super::config::{Config, Limits};
 use super::epoch::is_recovery_key;
 use super::failure::{Failure, here};
@@ -41,6 +40,7 @@ use super::names::{RecordKind, Rule};
 use super::records::{RECORD_HEADER_LENGTH, RecordRefusal, current_form};
 use super::session::held_group;
 use super::store::{StoreContent, StoreQueue};
+use super::{Core, RecordLength};
 use crate::codec::{CipherSuite, Element, Group, MESSAGE_HEADER_LENGTH, OwnerKeyUpdate, Reader, Sink, SliceWriter};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -367,7 +367,7 @@ pub(super) struct KeptEpochs {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ServedEpochs {
     /// The length of the record of the Group held.
-    held: Option<usize>,
+    held: Option<RecordLength>,
     /// Which updates are kept.
     kept: KeptEpochs,
     /// Whether the core serves group members of earlier epochs: the host of its group state does.
@@ -666,7 +666,7 @@ impl Core<'_> {
     /// record of a Group that is not the one held is deleted: the library leaves none.
     pub(super) fn place_group_aside(&mut self) -> Result<(), Failure> {
         let Some(aside) = self.kept.group_aside.take() else { return Ok(()) };
-        let held = self.group_records.group.and_then(|length| self.areas.group.get(..length));
+        let held = self.group_records.group.and_then(|length| length.record_in(self.areas.group));
         let held = held.and_then(|record| decode_group(record, &self.config).ok());
         let Some((suite, group)) = held.filter(|(_, group)| u32::from(group.epoch) == aside) else {
             self.kept.group_dropped = Some(aside);

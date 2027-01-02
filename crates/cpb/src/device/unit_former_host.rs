@@ -1374,7 +1374,7 @@ fn a_former_host_that_took_the_update_alone_writes_each_generation_beside_the_on
     generation_written(&mut node.core, NEXT_INDEX);
     let generation = STALE_GENERATION + 1;
     assert_eq!(node.core.group.unwrap().generation, generation);
-    let own_line = node.core.areas.own_line.get(..node.core.group_records.own_line.unwrap()).unwrap();
+    let own_line = node.core.areas.own_line.get(..node.core.group_records.own_line.unwrap().get()).unwrap();
     assert_eq!(decode_own_line(own_line, &former_config()).unwrap().generation, generation);
     assert_eq!(node.core.group_records.next_group_state, None);
     assert!(node.core.areas.next_group_state.iter().all(|byte| *byte == 0));

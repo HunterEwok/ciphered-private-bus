@@ -662,7 +662,7 @@ impl Core<'_> {
             MemberKey::Given(key) => key,
             MemberKey::Own => return Err(internal(here!()).into()),
             MemberKey::HostLine => {
-                let bytes = records.host_line.and_then(|length| areas.host_line.get(..length));
+                let bytes = records.host_line.and_then(|length| length.record_in(areas.host_line));
                 let bytes = bytes.ok_or_else(|| internal(here!()))?;
                 host_line = group::decode_host_line(bytes, &config).map_err(|_| internal(here!()))?.line;
                 host_line.line.line.member_key

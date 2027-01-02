@@ -257,6 +257,7 @@ mod unit_whole_state;
 mod unit_window;
 
 use core::mem::MaybeUninit;
+use core::num::NonZeroUsize;
 
 use zeroize::Zeroize;
 
@@ -444,13 +445,13 @@ struct Areas<'m> {
 /// record was read alone when it was given back.
 fn whole_generation(
     config: &Config,
-    lengths: (Option<usize>, Option<usize>, Option<usize>),
+    lengths: (Option<RecordLength>, Option<RecordLength>, Option<RecordLength>),
     areas: (&[u8], &[u8], &[u8]),
 ) -> Result<Option<u32>, Failure> {
     let records = (
-        lengths.0.and_then(|length| areas.0.get(..length)),
-        lengths.1.and_then(|length| areas.1.get(..length)),
-        lengths.2.and_then(|length| areas.2.get(..length)),
+        lengths.0.and_then(|length| length.record_in(areas.0)),
+        lengths.1.and_then(|length| length.record_in(areas.1)),
+        lengths.2.and_then(|length| length.record_in(areas.2)),
     );
     let (Some(state), Some(own), Some(host)) = records else { return Ok(None) };
     let read = (
@@ -758,24 +759,48 @@ impl<'m> Areas<'m> {
     }
 }
 
+/// The length of a record that the core holds: at least one byte, so that an `Option` of it has no unwritten
+/// bytes when there is no record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RecordLength(NonZeroUsize);
+
+impl RecordLength {
+    /// The length `bytes`; `None` for 0, which no record has.
+    const fn new(bytes: usize) -> Option<Self> {
+        match NonZeroUsize::new(bytes) {
+            Some(length) => Some(Self(length)),
+            None => None,
+        }
+    }
+
+    const fn get(self) -> usize {
+        self.0.get()
+    }
+
+    /// The record of this length at the start of `area`.
+    fn record_in(self, area: &[u8]) -> Option<&[u8]> {
+        area.get(..self.get())
+    }
+}
+
 /// The lengths of the records of the group given back, each `None` until it is.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct GroupRecordLengths {
-    group: Option<usize>,
+    group: Option<RecordLength>,
     /// Of the Group of the next epoch, while its record is being written; never given back.
-    next_group: Option<usize>,
-    group_state: Option<usize>,
-    own_line: Option<usize>,
-    host_line: Option<usize>,
-    certificate_number: Option<usize>,
-    group_closure: Option<usize>,
-    full_group_state: Option<usize>,
-    issued_certificate: Option<usize>,
-    recovery_key_proof: Option<usize>,
-    approved_change: Option<usize>,
-    next_group_state: Option<usize>,
-    next_own_line: Option<usize>,
-    next_host_line: Option<usize>,
+    next_group: Option<RecordLength>,
+    group_state: Option<RecordLength>,
+    own_line: Option<RecordLength>,
+    host_line: Option<RecordLength>,
+    certificate_number: Option<RecordLength>,
+    group_closure: Option<RecordLength>,
+    full_group_state: Option<RecordLength>,
+    issued_certificate: Option<RecordLength>,
+    recovery_key_proof: Option<RecordLength>,
+    approved_change: Option<RecordLength>,
+    next_group_state: Option<RecordLength>,
+    next_own_line: Option<RecordLength>,
+    next_host_line: Option<RecordLength>,
 }
 
 impl GroupRecordLengths {
@@ -792,7 +817,7 @@ impl GroupRecordLengths {
 
     /// The length held for `kind` given back under `index`, if it is a record of the group that
     /// may have that index.
-    const fn of(&mut self, kind: RecordKind, index: u32) -> Option<&mut Option<usize>> {
+    const fn of(&mut self, kind: RecordKind, index: u32) -> Option<&mut Option<RecordLength>> {
         match (kind, index) {
             (RecordKind::Group, ONLY_INDEX) => Some(&mut self.group),
             (RecordKind::GroupState, ONLY_INDEX) => Some(&mut self.group_state),
@@ -1694,7 +1719,7 @@ impl<'m> Core<'m> {
                 // The area of each kind holds the longest record of its kind in the suites configured.
                 self.areas.keep_group_record(kind, index, length).ok_or_else(internal)?;
                 let held = self.group_records.of(kind, index).ok_or_else(internal)?;
-                *held = Some(length);
+                *held = RecordLength::new(length);
                 self.check_given_group(kind, index)
             }
             RecordKind::FullGroupState | RecordKind::GroupStateCertificate | RecordKind::ApprovedChange => {
@@ -1711,7 +1736,7 @@ impl<'m> Core<'m> {
                     return Err(record_failure(refusal, here!()));
                 }
                 let internal = || Failure::new(Status::Internal, SECTION_RECORDS, here!());
-                *self.group_records.of(kind, index).ok_or_else(internal)? = Some(length);
+                *self.group_records.of(kind, index).ok_or_else(internal)? = RecordLength::new(length);
                 Ok(())
             }
             _ => Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!())),
@@ -1797,11 +1822,11 @@ impl<'m> Core<'m> {
             let became_host = self.became_host()?;
             let areas = &mut self.areas;
             let records = host::HostRecords {
-                group: areas.group.get(..group_length).ok_or_else(|| internal(here!()))?,
-                full_group_state: areas.full_group_state.get(..full_length).ok_or_else(|| internal(here!()))?,
+                group: areas.group.get(..group_length.get()).ok_or_else(|| internal(here!()))?,
+                full_group_state: areas.full_group_state.get(..full_length.get()).ok_or_else(|| internal(here!()))?,
                 issued_certificate: lengths
                     .issued_certificate
-                    .and_then(|length| areas.issued_certificate.get(..length)),
+                    .and_then(|length| length.record_in(areas.issued_certificate)),
             };
             let public = areas.device_public.get(..public_length).ok_or_else(|| internal(here!()))?;
             let mut made = host::HostAreas {
@@ -1814,8 +1839,8 @@ impl<'m> Core<'m> {
             // The next group state it takes as a group member is written as a generation after that of
             // the records of a group member it still has.
             taken.held.generation = generation.unwrap_or(taken.held.generation);
-            self.group_records.group_state = Some(taken.group_state_length);
-            self.group_records.own_line = Some(taken.own_line_length);
+            self.group_records.group_state = RecordLength::new(taken.group_state_length);
+            self.group_records.own_line = RecordLength::new(taken.own_line_length);
             self.group_records.host_line = None;
             self.group_records.certificate_number = None;
             self.hosted = Some(host::Hosted { became_host, ..taken.hosted });
@@ -1846,11 +1871,13 @@ impl<'m> Core<'m> {
         let lengths = self.group_records;
         let areas = &self.areas;
         let records = group::GroupRecords {
-            group: lengths.group.and_then(|length| areas.group.get(..length)),
-            group_state: lengths.group_state.and_then(|length| areas.group_state.get(..length)),
-            own_line: lengths.own_line.and_then(|length| areas.own_line.get(..length)),
-            host_line: lengths.host_line.and_then(|length| areas.host_line.get(..length)),
-            certificate_number: lengths.certificate_number.and_then(|length| areas.certificate_number.get(..length)),
+            group: lengths.group.and_then(|length| length.record_in(areas.group)),
+            group_state: lengths.group_state.and_then(|length| length.record_in(areas.group_state)),
+            own_line: lengths.own_line.and_then(|length| length.record_in(areas.own_line)),
+            host_line: lengths.host_line.and_then(|length| length.record_in(areas.host_line)),
+            certificate_number: lengths
+                .certificate_number
+                .and_then(|length| length.record_in(areas.certificate_number)),
         };
         let public = areas.device_public.get(..public_length).ok_or_else(|| internal(here!()))?;
         group::take_group(&records, &self.config, key.suite, public)
@@ -1881,9 +1908,9 @@ impl<'m> Core<'m> {
         let lengths = self.group_records;
         let (Some(group_length), Some(state_length)) = (lengths.group, lengths.group_state) else { return Ok(()) };
         // Both were read alone when they were given back.
-        let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
+        let state = self.areas.group_state.get(..state_length.get()).ok_or_else(|| internal(here!()))?;
         let state = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?;
-        let record = self.areas.group.get(..group_length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.group.get(..group_length.get()).ok_or_else(|| internal(here!()))?;
         let (suite, group) = group::decode_group(record, &self.config).map_err(|_| internal(here!()))?;
         if suite != state.suite {
             return Err(group::refused_set(names::Rule::CipherSuite, here!()));
@@ -1900,9 +1927,9 @@ impl<'m> Core<'m> {
         let lengths = self.group_records;
         let (Some(group_length), Some(state_length)) = (lengths.group, lengths.group_state) else { return Ok(()) };
         // Both were read alone when they were given back.
-        let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
+        let state = self.areas.group_state.get(..state_length.get()).ok_or_else(|| internal(here!()))?;
         let state = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?;
-        let record = self.areas.group.get(..group_length).ok_or_else(|| internal(here!()))?;
+        let record = self.areas.group.get(..group_length.get()).ok_or_else(|| internal(here!()))?;
         let (suite, group) = group::decode_group(record, &self.config).map_err(|_| internal(here!()))?;
         let reached = state.state.group();
         if suite != state.suite || reached.epoch <= group.epoch {
@@ -1917,7 +1944,7 @@ impl<'m> Core<'m> {
             self.areas.group,
         )
         .map_err(|_| internal(here!()))?;
-        self.group_records.group = Some(length);
+        self.group_records.group = RecordLength::new(length);
         // The record of the earlier Group is still there: the one held takes its place before anything else
         // that a start of the device needs beside the earlier one is deleted.
         self.group_record = store::OwedRecord::Owed;
@@ -1986,8 +2013,8 @@ impl<'m> Core<'m> {
         let (Some(state_length), Some(full_length)) = (lengths.group_state, lengths.full_group_state) else {
             return Ok(false);
         };
-        let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
-        let full = self.areas.full_group_state.get(..full_length).ok_or_else(|| internal(here!()))?;
+        let state = self.areas.group_state.get(..state_length.get()).ok_or_else(|| internal(here!()))?;
+        let full = self.areas.full_group_state.get(..full_length.get()).ok_or_else(|| internal(here!()))?;
         // The records were read alone when they were given back.
         let member = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?.state;
         let (_, full, _) = host::decode_full_group_state(full, &self.config).map_err(|_| internal(here!()))?;
@@ -1996,7 +2023,8 @@ impl<'m> Core<'m> {
             return Ok(false);
         }
         let Some(certificate_length) = lengths.issued_certificate else { return Ok(true) };
-        let certificate = self.areas.issued_certificate.get(..certificate_length).ok_or_else(|| internal(here!()))?;
+        let certificate =
+            self.areas.issued_certificate.get(..certificate_length.get()).ok_or_else(|| internal(here!()))?;
         let (_, _, certificate) =
             host::decode_issued_certificate(certificate, &self.config).map_err(|_| internal(here!()))?;
         Ok(member > (certificate.group.epoch, certificate.group_state_number))
@@ -2010,8 +2038,8 @@ impl<'m> Core<'m> {
         let (Some(state_length), Some(full_length)) = (lengths.group_state, lengths.full_group_state) else {
             return Ok(false);
         };
-        let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
-        let full = self.areas.full_group_state.get(..full_length).ok_or_else(|| internal(here!()))?;
+        let state = self.areas.group_state.get(..state_length.get()).ok_or_else(|| internal(here!()))?;
+        let full = self.areas.full_group_state.get(..full_length.get()).ok_or_else(|| internal(here!()))?;
         // Both were read alone when they were given back.
         let member = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?.state;
         let (_, hosted, _) = host::decode_full_group_state(full, &self.config).map_err(|_| internal(here!()))?;
@@ -2668,7 +2696,7 @@ impl<'m> Core<'m> {
                     Ending::Removed(removal) => records::encode_removed(removal, out)?,
                     Ending::GroupClosed => {
                         // Made when the group closure was taken.
-                        let length = self.group_records.group_closure.ok_or(Status::Internal)?;
+                        let length = self.group_records.group_closure.ok_or(Status::Internal)?.get();
                         let out = out.get_mut(..length).ok_or(Status::Internal)?;
                         out.copy_from_slice(self.areas.group_closure.get(..length).ok_or(Status::Internal)?);
                         length
@@ -2702,14 +2730,14 @@ impl<'m> Core<'m> {
             | StoreContent::DeleteKeptUpdate { .. }
             | StoreContent::DeleteHostedGroup { .. } => Ok((content, self.write_kept_record(content)?)),
             StoreContent::Group => {
-                let length = self.group_records.group.ok_or(Status::Internal)?;
+                let length = self.group_records.group.ok_or(Status::Internal)?.get();
                 let out = self.areas.record_out.get_mut(..length).ok_or(Status::Internal)?;
                 out.copy_from_slice(self.areas.group.get(..length).ok_or(Status::Internal)?);
                 Ok((content, length))
             }
             StoreContent::NextGroup => {
                 // Made when the owner key update was taken; unchanged while it is being written.
-                let length = self.group_records.next_group.ok_or(Status::Internal)?;
+                let length = self.group_records.next_group.ok_or(Status::Internal)?.get();
                 let out = self.areas.record_out.get_mut(..length).ok_or(Status::Internal)?;
                 out.copy_from_slice(self.areas.next_group.get(..length).ok_or(Status::Internal)?);
                 Ok((content, length))
@@ -2728,7 +2756,7 @@ impl<'m> Core<'m> {
                     (RecordKind::OwnLine, true) => (areas.own_line, lengths.own_line),
                     _ => return Err(Status::Internal),
                 };
-                let length = length.ok_or(Status::Internal)?;
+                let length = length.ok_or(Status::Internal)?.get();
                 let out = areas.record_out.get_mut(..length).ok_or(Status::Internal)?;
                 out.copy_from_slice(source.get(..length).ok_or(Status::Internal)?);
                 Ok((content, length))

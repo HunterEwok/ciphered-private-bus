@@ -200,7 +200,7 @@ impl Core<'_> {
         let host_line = self
             .group_records
             .host_line
-            .and_then(|length| self.areas.host_line.get(..length))
+            .and_then(|length| length.record_in(self.areas.host_line))
             .ok_or_else(|| internal(here!()))?;
         let host = decode_host_line(host_line, &self.config).map_err(|_| internal(here!()))?.line;
         if verify_signed(crypto, Signer::Device, host.line.line.member_key, &group, to_be_signed, signature).is_err() {

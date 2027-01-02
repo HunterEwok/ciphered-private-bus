@@ -513,7 +513,7 @@ fn a_member_that_passed_several_epochs_by_updates_alone_goes_on_after_a_restart(
     }
     let core = &nodes[FIRST].core;
     assert_eq!((core.state().epoch, core.state().group_state_number), (NEXT_EPOCH + 1, Some(EARLIER)));
-    let group = core.areas.group[..core.group_records.group.unwrap()].to_vec();
+    let group = core.areas.group[..core.group_records.group.unwrap().get()].to_vec();
     assert_eq!(group, after.group_record());
     start_with_group(&mut nodes[SECOND], &earlier, &group).unwrap_err();
 

@@ -34,6 +34,8 @@ const SENDING: [&str; 2] = [OPEN_TRANSFER, "cpb_core_send_data"];
 /// The function that starts a device.
 const START_SESSION: &str = "cpb_core_start_session";
 const HANDLE_TIMEOUT: &str = "cpb_core_handle_timeout";
+/// The call with which the application answers a store request.
+pub(crate) const CONFIRM_STORE: &str = "cpb_core_confirm_store";
 /// The functions by which an application changes what its core accepts.
 const CHANGING: [&str; 3] = ["cpb_core_forget_transfers", "cpb_core_forget_packets", "cpb_core_set_receive_limit"];
 /// The events after which the transfers of a device, its pipes or its certificate are no longer those before.
@@ -502,7 +504,8 @@ pub fn what_followed(after: &[Entry], participant: Participant) -> Vec<&Entry> {
 /// is not the host took the group closure, shows in the records it starts from. That its own key is copied, or that
 /// its boot count can grow no more, does not: a record of evidence may be about another device, and the names of the
 /// records tell no boot count. A start, or the end of a session lifetime, that gives `CPB_STATUS_STOPPED` then shows it
-/// if the event follows.
+/// if the event follows. So does any other call: each that is given the time ends a session whose lifetime has ended
+/// and begins the next, for which the boot count may have no number left (api.md 4.2).
 #[must_use]
 pub fn reason_of_a_stop(entry: &Entry, after: &[Entry]) -> Option<cpb_stop_reason> {
     match &entry.happening {
@@ -520,6 +523,9 @@ pub fn reason_of_a_stop(entry: &Entry, after: &[Entry]) -> Option<cpb_stop_reaso
             }
         }
         Happening::Call(call) if is_a_stopped_start(call) => stop_told_after_a_start(entry.participant, after),
+        Happening::Call(call) if call.status == cpb_status::CPB_STATUS_STOPPED => {
+            stop_told_after_a_command(entry.participant, after)
+        }
         _ => None,
     }
 }
@@ -554,6 +560,24 @@ fn stop_told_after_a_start(participant: Participant, after: &[Entry]) -> Option<
             Happening::Event(event) => reason_told_by(event),
             _ => None,
         })
+}
+
+/// That the boot count can grow no more, if the `CPB_EVENT_STOPPED` with it follows a command with `CPB_STATUS_STOPPED`
+/// and the device did nothing in the group before. For any other reason a device has stopped before the command. Its
+/// application may take the event late, and confirms what the core had asked to store.
+fn stop_told_after_a_command(participant: Participant, after: &[Entry]) -> Option<cpb_stop_reason> {
+    let goes_on = |happening: &Happening| match happening {
+        Happening::Sent { .. } | Happening::PowerLost => true,
+        Happening::Call(call) => call.function != CONFIRM_STORE && call.status != cpb_status::CPB_STATUS_STOPPED,
+        _ => false,
+    };
+    let of_the_device = after.iter().filter(|later| later.participant == participant);
+    let mut until_it_goes_on = of_the_device.take_while(|later| !goes_on(&later.happening));
+    let told = until_it_goes_on.find_map(|later| match &later.happening {
+        Happening::Event(event) => reason_told_by(event),
+        _ => None,
+    });
+    told.filter(|reason| *reason == cpb_stop_reason::CPB_STOP_BOOT_COUNT_EXHAUSTED)
 }
 
 /// Whether the session of a device ends or another begins with a happening. Its session ends before it asks for the
@@ -603,8 +627,8 @@ mod tests {
     use cpb_sys::{cpb_record_kind, cpb_status, cpb_stop_reason};
 
     use super::{
-        BTreeMap, Entry, EventDetail, Happening, OPEN_TRANSFER, Owed, Participant, PeerShown, Shown, TransferPacket,
-        cpb_event_kind, cpb_transfer_direction, cpb_transfer_end_reason, reason_of_a_stop,
+        BTreeMap, CONFIRM_STORE, Entry, EventDetail, Happening, OPEN_TRANSFER, Owed, Participant, PeerShown, Shown,
+        TransferPacket, cpb_event_kind, cpb_transfer_direction, cpb_transfer_end_reason, reason_of_a_stop,
     };
 
     const HOST: usize = 0;
@@ -642,7 +666,6 @@ mod tests {
         of(device, Happening::Delivered { id, call })
     }
 
-    const CONFIRM_STORE: &str = "cpb_core_confirm_store";
     const MARK: RecordMark = RecordMark { length: 1, hash: 1 };
 
     fn call(device: usize, function: &'static str, status: cpb_status) -> Entry {
@@ -693,6 +716,23 @@ mod tests {
         assert_eq!(shown(&[told(OTHER, copied)]), None);
         assert_eq!(reason_of_a_stop(&start(ok), &[told(MEMBER, copied)]), None);
         assert_eq!(reason_of_a_stop(&confirmed(), &[told(MEMBER, copied)]), None);
+    }
+
+    /// A command can stop the device itself: the report follows, before the device does anything more in the group.
+    #[test]
+    fn a_command_that_stops_the_device_counts_if_the_report_follows() {
+        let used_up = cpb_stop_reason::CPB_STOP_BOOT_COUNT_EXHAUSTED;
+        let (stopped, ok) = (cpb_status::CPB_STATUS_STOPPED, cpb_status::CPB_STATUS_OK);
+        let opens = |status| call(MEMBER, OPEN_TRANSFER, status);
+        let shown = |after: &[Entry]| reason_of_a_stop(&opens(stopped), after);
+        let confirmed = || call(MEMBER, CONFIRM_STORE, ok);
+        assert_eq!(shown(&[told(MEMBER, used_up)]), Some(used_up));
+        assert_eq!(shown(&[confirmed(), opens(stopped), told(MEMBER, used_up)]), Some(used_up));
+        assert_eq!(shown(&[]), None);
+        assert_eq!(shown(&[told(OTHER, used_up)]), None);
+        assert_eq!(shown(&[opens(ok), told(MEMBER, used_up)]), None);
+        assert_eq!(shown(&[of(MEMBER, Happening::Sent { id: 0, length: 1 }), told(MEMBER, used_up)]), None);
+        assert_eq!(shown(&[of(MEMBER, Happening::PowerLost), told(MEMBER, used_up)]), None);
     }
 
     fn of_transfer(device: usize, sender: usize, kind: cpb_event_kind, numbers: Vec<u64>) -> Entry {

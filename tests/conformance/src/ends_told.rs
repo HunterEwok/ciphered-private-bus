@@ -12,7 +12,7 @@
 //!
 //! A layer above the core, such as the application protocols, opens transfers of its own with calls that the history
 //! does not hold. So of a device with one, a transfer that it sends may end though none was seen to open, but each
-//! number once in a session.
+//! number once until the numbers begin again: with a session of either side and with a group state (api.md 6.1).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -80,7 +80,7 @@ struct Device {
     has_stopped: bool,
     /// A layer above the core opens transfers too.
     has_a_layer: bool,
-    /// The transfers that it sent in this session and whose end was told.
+    /// The transfers that it sent and whose end was told, since their numbers last began again.
     ended: BTreeSet<Name>,
 }
 
@@ -115,6 +115,16 @@ impl Device {
                         format!("{untold} ends not reported"),
                     )
                 })
+            }
+            cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => {
+                self.ended.clear();
+                None
+            }
+            cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED => {
+                if let EventDetail::Device { device, .. } = &event.detail {
+                    self.ended.retain(|(peer, ..)| peer != device);
+                }
+                None
             }
             _ => self.reports_of_a_transfer(event),
         }
@@ -293,6 +303,15 @@ mod tests {
         let started = || plain(cpb_event_kind::CPB_EVENT_SESSION_STARTED);
         assert!(!is_right(&[ended()], 0), "no layer and no transfer");
         assert!(is_right(&[layer(), ended(), started(), ended()], 1), "one in each session");
+        let changed = || plain(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        assert!(is_right(&[layer(), changed(), ended(), changed(), ended()], 1), "one in each group state");
+        let restarted = |peer: &[u8]| {
+            let detail = EventDetail::Device { device: peer.to_vec(), display_name: Vec::new(), suspended: false };
+            let kind = cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED;
+            entry(Happening::Event(Event { kind, state_version: 0, detail }))
+        };
+        assert!(is_right(&[layer(), ended(), restarted(PEER), ended()], 1), "one in each session of the other side");
+        assert!(!is_right(&[layer(), ended(), restarted(b"another"), ended()], 1), "another device began a session");
         assert!(!is_right(&[layer(), ended(), ended()], 1), "told twice");
         assert!(!is_right(&[layer(), step(TransferStep::Opened), ended(), ended()], 1), "one of the application");
     }

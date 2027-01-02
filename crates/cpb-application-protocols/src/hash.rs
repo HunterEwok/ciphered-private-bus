@@ -43,6 +43,14 @@ pub(crate) enum Hash {
     #[cfg(feature = "suite-0x0006")]
     Sm3(sm3::Sm3),
     /// A build may have no cipher suite at all.
+    #[cfg(not(any(
+        feature = "suite-0x0001",
+        feature = "suite-0x0002",
+        feature = "suite-0x0003",
+        feature = "suite-0x0004",
+        feature = "suite-0x0005",
+        feature = "suite-0x0006"
+    )))]
     #[allow(dead_code, reason = "nothing makes it: it stands for the hash in a build without a cipher suite")]
     NoSuite,
 }
@@ -81,6 +89,14 @@ impl Hash {
             Self::Streebog256(hash) => hash.update(bytes),
             #[cfg(feature = "suite-0x0006")]
             Self::Sm3(hash) => hash.update(bytes),
+            #[cfg(not(any(
+                feature = "suite-0x0001",
+                feature = "suite-0x0002",
+                feature = "suite-0x0003",
+                feature = "suite-0x0004",
+                feature = "suite-0x0005",
+                feature = "suite-0x0006"
+            )))]
             Self::NoSuite => {
                 let _ = bytes;
             }
@@ -98,6 +114,14 @@ impl Hash {
             Self::Streebog256(hash) => KeyReference::new(&hash.clone().finalize()),
             #[cfg(feature = "suite-0x0006")]
             Self::Sm3(hash) => KeyReference::new(&hash.clone().finalize()),
+            #[cfg(not(any(
+                feature = "suite-0x0001",
+                feature = "suite-0x0002",
+                feature = "suite-0x0003",
+                feature = "suite-0x0004",
+                feature = "suite-0x0005",
+                feature = "suite-0x0006"
+            )))]
             Self::NoSuite => None,
         }
     }

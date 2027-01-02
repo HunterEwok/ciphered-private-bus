@@ -232,6 +232,8 @@ pub(crate) struct Device {
     pub(crate) host: *mut MembershipHostHandle,
     pub(crate) reference: KeyReferenceFields,
     address: TransportAddressFields,
+    /// Whether the application also gives each event to `cpb_protocols_handle_event`, before and after the host.
+    pub(crate) gives_events_to_both: bool,
     /// The kinds of the events of the core that are for the application.
     pub(crate) for_application: Vec<u32>,
 }
@@ -375,6 +377,7 @@ impl Device {
             core,
             protocols,
             host: null_mut(),
+            gives_events_to_both: false,
             reference: state_of(core).device,
             address: address_of(device),
             for_application: Vec::new(),
@@ -426,6 +429,7 @@ impl Device {
             core,
             protocols,
             host: null_mut(),
+            gives_events_to_both: false,
             reference: state_of(core).device,
             address,
             for_application: Vec::new(),
@@ -446,11 +450,19 @@ impl Device {
                 }
                 core_ok(polled);
                 let (given, place) = (&raw const event, &raw mut taken);
+                let give_it_again = || {
+                    if self.gives_events_to_both {
+                        let mut is_taken = false;
+                        ok(cpb_protocols_handle_event(self.protocols, self.core, now, given, &raw mut is_taken));
+                    }
+                };
+                give_it_again();
                 ok(if self.host.is_null() {
                     cpb_protocols_handle_event(self.protocols, self.core, now, given, place)
                 } else {
                     cpb_membership_host_handle_event(self.host, self.protocols, self.core, now, given, place)
                 });
+                give_it_again();
             }
             if !taken {
                 self.for_application.push(event.kind);

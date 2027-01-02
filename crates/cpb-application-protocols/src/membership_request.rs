@@ -47,7 +47,7 @@ const CODE_SECRET_LENGTH: usize = 32;
 
 impl ProtocolDefinition<'_> {
     /// Membership Request. Every device that defines it answers: one that is not the host answers every
-    /// request with `not_supported`, as the specification says (`membership-request.md` 3), and the
+    /// request with `not_supported`, whatever its body is (`membership-request.md` 3), and the
     /// application gets no event of it. The host needs a place for incoming messages
     /// ([`crate::Limits::max_incoming_messages`]), and answers `busy` without one; the other devices need none.
     ///
@@ -69,13 +69,14 @@ impl ProtocolDefinition<'_> {
     }
 }
 
-/// The mode of a membership request, which its operation tells (`membership-request.md` 3).
+/// The mode of a membership request, which its operation tells (`membership-request.md` 3). A request without
+/// an operation is refused like one with an unknown operation, and has the mode of such a request.
 struct ModeOfMembershipRequest;
 
 impl crate::ModeOfRequest for ModeOfMembershipRequest {
     fn mode_of(&self, first_part: &[u8]) -> Option<RequestMode> {
-        Some(match *first_part.first()? {
-            OPERATION_CODE_STATE | OPERATION_LEAVE => RequestMode::Idempotent,
+        Some(match first_part.first() {
+            Some(&(OPERATION_CODE_STATE | OPERATION_LEAVE)) => RequestMode::Idempotent,
             _ => RequestMode::AtMostOnce,
         })
     }
@@ -166,7 +167,8 @@ pub(crate) struct DeviceCode<'a> {
 /// Why a membership request is refused.
 type Refused = (ErrorCode, LogCause);
 
-/// The body of a request with a short code in a cipher suite without them, or of an unknown form or operation.
+/// The body of a request with a short code in a cipher suite without them, or whose form or operation is unknown or
+/// left out (`membership-request.md` 3.5).
 const NOT_SUPPORTED: Refused = (ErrorCode::NOT_SUPPORTED, LogCause::OperationNotSupported);
 /// A body that does not follow the specification.
 const MALFORMED: Refused = (ErrorCode::MALFORMED_REQUEST, LogCause::MalformedBody);
@@ -175,8 +177,8 @@ impl<'a> MembershipRequest<'a> {
     /// Reads the body of a request in a group of `suite`.
     pub(crate) fn read(body: &'a [u8], suite: CipherSuite) -> Result<Self, Refused> {
         let mut reader = Reader::new(body);
-        match reader.u8().ok_or(MALFORMED)? {
-            OPERATION_CONVEY_CODE => match reader.u8().ok_or(MALFORMED)? {
+        match reader.u8().ok_or(NOT_SUPPORTED)? {
+            OPERATION_CONVEY_CODE => match reader.u8().ok_or(NOT_SUPPORTED)? {
                 FORM_DEVICE_CODE => DeviceCode::read(reader.rest(), suite).map(Self::DeviceCode).ok_or(MALFORMED),
                 FORM_SHORT_CODE => {
                     let digits = suite.lengths().short_code_digits.ok_or(NOT_SUPPORTED)?;

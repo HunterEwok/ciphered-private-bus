@@ -331,6 +331,10 @@ fn a_range_fills_its_packets() {
     assert_eq!(object_range_length(0), 0);
     assert_eq!(object_range_length(1), 1007);
     assert_eq!(object_range_length(3), 3 * 1024 - 17);
+    // A length has 32 bits: more packets than the longest range needs give this range.
+    let full = u32::MAX / 1024 + 1;
+    assert_eq!(object_range_length(full), u32::MAX - 16);
+    assert_eq!([object_range_length(full + 1), object_range_length(u32::MAX)], [u32::MAX; 2]);
     // A read says how many packets its response has: it has one more as soon as a byte does not fit.
     for (length, packets) in [(1, 1), (object_range_length(1), 1), (object_range_length(1) + 1, 2)] {
         let mut recipient = requester(READ_EXCHANGE);

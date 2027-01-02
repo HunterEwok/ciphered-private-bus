@@ -51,7 +51,8 @@ pub enum ReadingStep<'a> {
     Mismatch,
     /// The object is longer than the greatest length this device takes. The reading has ended.
     TooLong {
-        /// Its length, as the source states it.
+        /// Its length, as the source states it, or the number of stored bytes that were given while the length
+        /// is not known.
         object_length: u64,
     },
     /// The source answered with an error. The application can ask again, after a longer time each time
@@ -163,7 +164,8 @@ impl ObjectReading {
     }
 
     /// Takes the next bytes that the application stored before a restart, in order. With the last of them
-    /// the whole is checked.
+    /// the whole is checked. More bytes than the length of the object are a [`ReadingStep::Mismatch`]; more than
+    /// the greatest length, while the length is not known, are [`ReadingStep::TooLong`].
     ///
     /// # Errors
     ///
@@ -219,14 +221,16 @@ impl ObjectReading {
         }
         if object_length > self.greatest_length {
             self.ended = true;
-            return if self.is_application_data {
-                ReadingStep::Mismatch
-            } else {
-                ReadingStep::TooLong { object_length }
-            };
+            return self.longer_than_taken(object_length);
         }
         self.object_length = Some(object_length);
         self.take_bytes(data)
+    }
+
+    /// The step for an object that is longer than the greatest length. Application data are never longer, so
+    /// these are others.
+    const fn longer_than_taken(&self, object_length: u64) -> ReadingStep<'static> {
+        if self.is_application_data { ReadingStep::Mismatch } else { ReadingStep::TooLong { object_length } }
     }
 
     /// Takes the bytes at the offset, and checks the whole if they are the last.
@@ -235,7 +239,11 @@ impl ObjectReading {
         let end = u64::try_from(data.len()).ok().and_then(|length| offset.checked_add(length));
         let Some(end) = end.filter(|end| *end <= self.object_length.unwrap_or(self.greatest_length)) else {
             self.ended = true;
-            return ReadingStep::Mismatch;
+            return if self.object_length.is_some() {
+                ReadingStep::Mismatch
+            } else {
+                self.longer_than_taken(end.unwrap_or(u64::MAX))
+            };
         };
         self.hasher.update(data);
         self.offset = end;

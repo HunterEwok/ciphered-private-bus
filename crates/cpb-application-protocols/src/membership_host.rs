@@ -249,9 +249,15 @@ impl HostedMember {
     }
 }
 
-/// The devices that wait for the decision of the group owner.
+/// The devices that wait for the decision of the group owner, up to the first that the logical device cannot tell.
+/// It does not ask how many can wait: a device that it left out would count as refused.
 fn waiting_devices<D: HostDevice>(device: &D) -> impl Iterator<Item = Result<WaitingDevice, Status>> + '_ {
-    (0..device.max_waiting_devices()).map_while(|position| device.waiting_device(position).transpose())
+    let mut cannot_tell = false;
+    (0..u32::MAX).map_while(move |position| {
+        let found = if cannot_tell { None } else { device.waiting_device(position).transpose() };
+        cannot_tell = matches!(found, Some(Err(_)));
+        found
+    })
 }
 
 /// The group members of the group state that the host holds.
@@ -438,6 +444,16 @@ impl<'m> MembershipHost<'m> {
 
     /// Executes a request of [`MEMBERSHIP_REQUEST`] and answers it, at once or when its record is stored. Every
     /// error it answers with is in the log of `protocols`.
+    ///
+    /// The error `busy` can also mean that
+    ///
+    /// - the earlier code of this group member has just ended, and the event that tells how has not been given to
+    ///   [`Self::handle_event`] yet: the same request passes once it has;
+    /// - a device wants to leave while every place of the table of members is taken by another one.
+    ///
+    /// A short code that is open already, from another group member or from a person at the host, is refused with
+    /// `busy` too. If this group member itself has a short code open, that one is closed first: the host keeps no
+    /// digits, so it cannot tell whether the open code is the earlier one of this member.
     ///
     /// # Errors
     ///

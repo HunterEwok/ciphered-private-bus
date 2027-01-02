@@ -335,11 +335,13 @@ pub(crate) fn follows_request(request: &[u8], answer: &[u8], hash_length: usize)
     }
 }
 
-/// The bytes of a range that fills `data_packets` data packets of its response; 0 for none.
+/// The bytes of a range that fills `data_packets` data packets of its response; 0 for none. A range has at most
+/// [`u32::MAX`] bytes, which is the answer for more packets than this range needs.
 #[must_use]
 pub fn object_range_length(data_packets: u32) -> u32 {
     let (packet, header) = packet_and_header();
-    data_packets.saturating_mul(packet).saturating_sub(header)
+    let bytes = u64::from(data_packets).saturating_mul(packet.into()).saturating_sub(header.into());
+    u32::try_from(bytes).unwrap_or(u32::MAX)
 }
 
 /// The data packets of a response that carries a range of `length` bytes (`object-transfer.md` 5.1).

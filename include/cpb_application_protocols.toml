@@ -773,7 +773,7 @@ fields = [
   { name = "kind", type = "cpb_object_reading_step_kind", description = "What came of it." },
   { name = "offset", type = "uint64_t", description = "Part and whole: where the bytes begin in the object." },
   { name = "data", type = "cpb_bytes", description = "Part and whole: the bytes, valid as long as those of the event or of the call that gave them." },
-  { name = "object_length", type = "uint64_t", description = "Too long: the length of the object, as the source states it." },
+  { name = "object_length", type = "uint64_t", description = "Too long: the length of the object, as the source states it, or the number of stored bytes that were given if no length is known." },
   { name = "error_code", type = "uint16_t", description = "Refused: the code of the error." },
 ]
 
@@ -811,7 +811,7 @@ description = "How the host deals with membership requests."
 fields = [
   { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_membership_host_config), set by the caller." },
   { name = "max_members", type = "uint32_t", description = "The group members about which something is held: one for each that may bring new devices, and some for those that are leaving." },
-  { name = "max_admission_requests", type = "uint32_t", description = "max_admission_requests of the cpb_limits with which the core was made." },
+  { name = "max_admission_requests", type = "uint32_t", description = "max_admission_requests of the cpb_limits with which the core was made. With a smaller number the host refuses new codes earlier than it has to; with a larger one it opens a code while the core has no room for the new device, which then gets no answer until the group owner has decided on another. In neither case is anything lost of a device that waits." },
   { name = "code_seconds", type = "uint32_t", description = "How long a code that a group member conveyed or obtained stays open, in seconds; not 0." },
   { name = "suspend_leaving_members", type = "bool", description = "Whether a device that is leaving is suspended until the group owner has removed it or decided that it stays (membership-request.md 5.2)." },
 ]
@@ -967,7 +967,7 @@ parameters = [
 name = "cpb_protocols_handle_event"
 group = "setup"
 returns = "cpb_protocols_status"
-description = "Takes one event that cpb_core_poll_event gave, before the next call into the core, because the event lends bytes of the core. The application passes every event of the core. The function reads the event and then calls the core, so the bytes that the event lends are no longer valid when it returns: an application that wants them for itself copies them before."
+description = "Takes one event that cpb_core_poll_event gave, before the next call into the core, because the event lends bytes of the core. The application passes every event of the core. The function reads the event and then calls the core, so the bytes that the event lends are no longer valid when it returns: an application that wants them for itself copies them before. An application with a cpb_membership_host calls cpb_membership_host_handle_event instead, which does the same and tells the host too. If it calls both for one event, the protocols take the event once; if it calls only this function, the host does not learn of closed codes, new group states and new sessions."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -1492,7 +1492,7 @@ name = "cpb_object_range_length"
 group = "objects"
 returns = "uint32_t"
 thread_safe = true
-description = "Gives the bytes of a range that fills the data packets of its response; 0 for no packets."
+description = "Gives the bytes of a range that fills the data packets of its response; 0 for no packets. A range has at most 4294967295 bytes, which is the answer for more packets than this range needs."
 parameters = [
   { name = "data_packets", type = "uint32_t", description = "The data packets of the response." },
 ]
@@ -1549,7 +1549,7 @@ parameters = [
 name = "cpb_object_reading_take_stored"
 group = "objects"
 returns = "cpb_protocols_status"
-description = "Takes the next bytes that the application stored before a restart, in order. With the last of them the whole is checked. CPB_PROTOCOLS_STATUS_ALREADY_DECIDED for a reading that has ended."
+description = "Takes the next bytes that the application stored before a restart, in order. With the last of them the whole is checked. More bytes than the length of the object are CPB_OBJECT_READING_MISMATCH; more than greatest_length, while the length is not known, are CPB_OBJECT_READING_TOO_LONG. CPB_PROTOCOLS_STATUS_ALREADY_DECIDED for a reading that has ended."
 parameters = [
   { name = "reading", type = "cpb_object_reading *", description = "The reading." },
   { name = "data", type = "const uint8_t *", description = "The bytes, or NULL when length is 0." },
@@ -1597,7 +1597,7 @@ name = "cpb_read_application_data"
 group = "application_data"
 returns = "cpb_protocols_status"
 thread_safe = true
-description = "Checks the form of application data and gives their entries. It does not say that the group owner approved them: cpb_protocols_get_application_data_state does. CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for malformed data: cut, with bytes behind the entries, or with entries that are not in strictly increasing order of their names."
+description = "Checks the form of application data and gives their entries. It does not say that the group owner approved them: cpb_protocols_get_application_data_state does. CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for malformed data: cut, with bytes behind the entries, with entries that are not in strictly increasing order of their names, or with a name that has another byte than ASCII letters, digits, hyphens and periods. Whether a name begins with a reversed domain name is not checked here: cpb_change_application_data refuses to write one that does not."
 parameters = [
   { name = "bytes", type = "const uint8_t *", description = "The data." },
   { name = "length", type = "size_t", description = "Their length in bytes." },
@@ -1664,7 +1664,7 @@ parameters = [
 name = "cpb_protocols_define_membership_request"
 group = "membership"
 returns = "cpb_protocols_status"
-description = "Defines Membership Request. The host needs a place for incoming messages (max_incoming_messages) and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none."
+description = "Defines Membership Request. The host needs a place for incoming messages (max_incoming_messages) and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none, and answer every request with CPB_EXCHANGE_ERROR_NOT_SUPPORTED, whatever its body is."
 parameters = [
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
   { name = "core", type = "cpb_core *", description = "The core." },
@@ -1817,7 +1817,7 @@ parameters = [
 name = "cpb_membership_host_take_request"
 group = "membership"
 returns = "cpb_protocols_status"
-description = "Executes a request of Membership Request and answers it, at once or when its record is stored. Every error it answers with is in the log of the protocols. The application calls it once it has taken every event of the core. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol."
+description = "Executes a request of Membership Request and answers it, at once or when its record is stored. Every error it answers with is in the log of the protocols. The application calls it once it has taken every event of the core: until the event that tells how the earlier code of this group member ended, a request for another code is answered CPB_EXCHANGE_ERROR_BUSY. A device that is leaving is answered so if other devices have every place of max_members. A short code that is open already, from another group member or from a person at the host, is answered so too, and if this group member has a short code open, that one is closed first: the host keeps no digits, so it cannot tell whether the open code is the earlier one of this member. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol."
 parameters = [
   { name = "host", type = "cpb_membership_host *", description = "The host." },
   { name = "protocols", type = "cpb_protocols *", description = "The protocols." },

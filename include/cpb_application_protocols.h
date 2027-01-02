@@ -1623,7 +1623,8 @@ typedef struct cpb_object_reading_step {
      */
     cpb_bytes data;
     /**
-     * Too long: the length of the object, as the source states it.
+     * Too long: the length of the object, as the source states it, or the number of stored bytes
+     * that were given if no length is known.
      */
     uint64_t object_length;
     /**
@@ -1686,7 +1687,10 @@ typedef struct cpb_membership_host_config {
      */
     uint32_t max_members;
     /**
-     * max_admission_requests of the cpb_limits with which the core was made.
+     * max_admission_requests of the cpb_limits with which the core was made. With a smaller number
+     * the host refuses new codes earlier than it has to; with a larger one it opens a code while
+     * the core has no room for the new device, which then gets no answer until the group owner has
+     * decided on another. In neither case is anything lost of a device that waits.
      */
     uint32_t max_admission_requests;
     /**
@@ -1912,8 +1916,11 @@ cpb_protocols_status cpb_protocols_forget_device(
  * Takes one event that cpb_core_poll_event gave, before the next call into the core, because the
  * event lends bytes of the core. The application passes every event of the core. The function reads
  * the event and then calls the core, so the bytes that the event lends are no longer valid when it
- * returns: an application that wants them for itself copies them before. Not thread-safe: call it
- * for one object from one thread at a time.
+ * returns: an application that wants them for itself copies them before. An application with a
+ * cpb_membership_host calls cpb_membership_host_handle_event instead, which does the same and tells
+ * the host too. If it calls both for one event, the protocols take the event once; if it calls only
+ * this function, the host does not learn of closed codes, new group states and new sessions. Not
+ * thread-safe: call it for one object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -2693,7 +2700,8 @@ cpb_protocols_status cpb_protocols_send_object_result(
     cpb_exchange_id *exchange);
 
 /**
- * Gives the bytes of a range that fills the data packets of its response; 0 for no packets. Thread-
+ * Gives the bytes of a range that fills the data packets of its response; 0 for no packets. A range
+ * has at most 4294967295 bytes, which is the answer for more packets than this range needs. Thread-
  * safe: may be called from any thread at any time.
  *
  * @param data_packets The data packets of the response.
@@ -2766,8 +2774,10 @@ cpb_protocols_status cpb_object_reading_get_state(
 
 /**
  * Takes the next bytes that the application stored before a restart, in order. With the last of
- * them the whole is checked. CPB_PROTOCOLS_STATUS_ALREADY_DECIDED for a reading that has ended. Not
- * thread-safe: call it for one object from one thread at a time.
+ * them the whole is checked. More bytes than the length of the object are
+ * CPB_OBJECT_READING_MISMATCH; more than greatest_length, while the length is not known, are
+ * CPB_OBJECT_READING_TOO_LONG. CPB_PROTOCOLS_STATUS_ALREADY_DECIDED for a reading that has ended.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param reading The reading.
  * @param data The bytes, or NULL when length is 0.
@@ -2839,9 +2849,11 @@ cpb_protocols_status cpb_object_reading_wipe(cpb_object_reading *reading);
 /**
  * Checks the form of application data and gives their entries. It does not say that the group owner
  * approved them: cpb_protocols_get_application_data_state does.
- * CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for malformed data: cut, with bytes behind the entries, or
- * with entries that are not in strictly increasing order of their names. Thread-safe: may be called
- * from any thread at any time.
+ * CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT for malformed data: cut, with bytes behind the entries,
+ * with entries that are not in strictly increasing order of their names, or with a name that has
+ * another byte than ASCII letters, digits, hyphens and periods. Whether a name begins with a
+ * reversed domain name is not checked here: cpb_change_application_data refuses to write one that
+ * does not. Thread-safe: may be called from any thread at any time.
  *
  * @param bytes The data.
  * @param length Their length in bytes.
@@ -2948,8 +2960,9 @@ cpb_protocols_status cpb_protocols_get_application_data_state(
 
 /**
  * Defines Membership Request. The host needs a place for incoming messages (max_incoming_messages)
- * and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none. Not thread-safe:
- * call it for one object from one thread at a time.
+ * and answers CPB_EXCHANGE_ERROR_BUSY without one; the other devices need none, and answer every
+ * request with CPB_EXCHANGE_ERROR_NOT_SUPPORTED, whatever its body is. Not thread-safe: call it for
+ * one object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -3171,8 +3184,14 @@ cpb_protocols_status cpb_membership_host_handle_event(
 /**
  * Executes a request of Membership Request and answers it, at once or when its record is stored.
  * Every error it answers with is in the log of the protocols. The application calls it once it has
- * taken every event of the core. CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered
- * or is none of this protocol. Not thread-safe: call it for one object from one thread at a time.
+ * taken every event of the core: until the event that tells how the earlier code of this group
+ * member ended, a request for another code is answered CPB_EXCHANGE_ERROR_BUSY. A device that is
+ * leaving is answered so if other devices have every place of max_members. A short code that is
+ * open already, from another group member or from a person at the host, is answered so too, and if
+ * this group member has a short code open, that one is closed first: the host keeps no digits, so
+ * it cannot tell whether the open code is the earlier one of this member.
+ * CPB_PROTOCOLS_STATUS_NOT_HELD for a request that has been answered or is none of this protocol.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param host The host.
  * @param protocols The protocols.

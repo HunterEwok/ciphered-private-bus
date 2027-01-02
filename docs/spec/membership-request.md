@@ -267,7 +267,9 @@ only about its own.
 8.1 and 8.6), so after a restart it holds none, and a code that was open is `unknown`. How long the
 host remembers the state of a code that is no longer open is its own choice; one that is
 `awaiting_decision` it knows as long as it holds the admission request (Section 4.3). A requester
-that takes a value it does not know reads it as `unknown`.
+that takes a value it does not know reads it as `unknown`. That `unknown` is always allowed is said
+for the requester, which has to be ready for it at any time: a host that holds the admission request
+and knows its code answers `awaiting_decision`, also after a restart.
 
 A bootstrapping takes as long as people take, and the form has no provisional response
 ([APPLICATION-PROTOCOLS], Section 3.10), so the requester asks again when it wants to know more.
@@ -298,6 +300,19 @@ The protocol has no error codes of its own and uses those of the form as
 | `not_allowed` | the application of the host does not allow this request to this group member (Section 4.1) |
 | `malformed_request` | the body or the code in it does not follow Section 3 |
 | `busy` | an earlier code of this requester awaits the decision of the group owner, the same code is open from elsewhere, or the host has no room for one more code or admission request |
+
+The host first takes the request as the form says ([APPLICATION-PROTOCOLS], Section 3.6). Its `busy`
+there means that the host has no room to take the request, and it answers so without looking at the
+body. Of the errors of this section the host then sends the first that holds, in this order:
+
+1. `not_supported`;
+2. `malformed_request` for a body that does not follow Section 3 by what the body itself shows, such
+   as another number of digits or a `code_state` without a whole exchange identifier;
+3. `not_allowed`;
+4. `busy`;
+5. `malformed_request` for a code that the host finds it cannot read only when it opens it.
+
+A device that is not the host sends `not_supported` without reading the body.
 
 The protocol has no notifications.
 

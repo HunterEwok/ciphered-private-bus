@@ -72,7 +72,10 @@ fn hash_of(content: &[u8]) -> ObjectHashFields {
 
 /// The devices, which take ranges of three packets.
 fn network() -> Network {
-    let network = Network::new();
+    takes_objects(Network::new())
+}
+
+pub(crate) fn takes_objects(network: Network) -> Network {
     for device in [LAMP, PHONE] {
         let (protocols, core, ..) = network.at(device);
         // SAFETY: the handles are live.
@@ -165,8 +168,15 @@ fn give_range(network: &mut Network, object: &[u8]) -> (usize, bool) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "devices of its own take many minutes under Miri, which runs one object in membership_tests.rs"
+)]
 fn an_object_is_offered_read_and_stored() {
-    let mut network = network();
+    an_object_is_offered_and_read(&mut network());
+}
+
+pub(crate) fn an_object_is_offered_and_read(network: &mut Network) {
     let content = content();
     let object = hash_of(&content);
     let (protocols, core, phone, now) = network.at(LAMP);
@@ -182,7 +192,7 @@ fn an_object_is_offered_read_and_stored() {
     // SAFETY: the handles are live and the pointers are to values of the test.
     ok(unsafe { cpb_protocols_send_object_offer(protocols, core, now, offered.0, offered.1, &raw mut exchange) });
     network.run();
-    let (request, asked) = request_at(&network, PHONE, "OFFER");
+    let (request, asked) = request_at(network, PHONE, "OFFER");
     assert_eq!((hash_bytes(&asked.object), asked.object_length), (hash_bytes(&object), OBJECT_LENGTH));
     assert_eq!((text_of(asked.name), text_of(asked.media_type)), ("lamp \u{e9}".into(), "text/plain".into()));
     let (protocols, core, _, now) = network.at(PHONE);
@@ -205,15 +215,15 @@ fn an_object_is_offered_read_and_stored() {
     }
     assert_eq!(answer, noted);
 
-    let (begun, reading) = begin(&network, &object, u64::MAX, Some(asked.object_length));
+    let (begun, reading) = begin(network, &object, u64::MAX, Some(asked.object_length));
     ok(begun);
     let range = cpb_object_range_length(RESPONSE_PACKETS);
     assert_eq!(range, RANGE_OF_THREE_PACKETS);
     let mut stored = Vec::new();
     for kind in ["PART", "WHOLE"] {
-        ok(reading.ask(&network, range));
-        give_range(&mut network, &content);
-        let step = reading.take(&network);
+        ok(reading.ask(network, range));
+        give_range(network, &content);
+        let step = reading.take(network);
         assert_eq!(step.kind, enumerated(&format!("CPB_OBJECT_READING_{kind}")));
         assert_eq!(usize::try_from(step.offset).unwrap(), stored.len());
         stored.extend(bytes_of(step.data));
@@ -223,13 +233,13 @@ fn an_object_is_offered_read_and_stored() {
         assert_eq!(hash_bytes(&state.object), hash_bytes(&object));
     }
     assert_eq!(stored, content);
-    check(reading.ask(&network, range), S::AlreadyDecided);
+    check(reading.ask(network, range), S::AlreadyDecided);
     // SAFETY: the handle is live, and then wiped.
     unsafe {
         ok(cpb_object_reading_wipe(reading.handle));
         check(cpb_object_reading_wipe(reading.handle), S::WrongState);
     }
-    send_and_take_result(&mut network, &object);
+    send_and_take_result(network, &object);
 }
 
 fn send_and_take_result(network: &mut Network, object: &ObjectHashFields) {
@@ -255,6 +265,10 @@ fn send_and_take_result(network: &mut Network, object: &ObjectHashFields) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "devices of its own take many minutes under Miri, which runs one object in membership_tests.rs"
+)]
 fn a_reading_ends_with_each_of_its_steps() {
     let mut network = network();
     let content = content();
@@ -309,6 +323,10 @@ fn a_reading_ends_with_each_of_its_steps() {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "devices of its own take many minutes under Miri, which runs one object in membership_tests.rs"
+)]
 fn a_range_beyond_the_object_is_answered_with_an_error() {
     let mut network = network();
     let content = content();
@@ -346,10 +364,6 @@ fn the_memory_of_an_object_is_checked() {
         check(cpb_object_hasher_init(place, start, size - 1, SUITE), S::MemoryTooSmall);
         check(cpb_object_hasher_init(place, start, size, 0), S::InvalidArgument);
         check(cpb_object_hasher_init(place, start, size, u32::MAX), S::InvalidArgument);
-        // A reading is no hash.
-        let (network, object) = (Network::new(), hash_of(b""));
-        let reading = begin(&network, &object, 1, None).1;
-        check(cpb_object_hasher_update(reading.handle.cast(), null(), 0), S::InvalidArgument);
         check(cpb_object_hasher_update(null_mut(), null(), 0), S::InvalidArgument);
         ok(cpb_object_hasher_init(place, start, size, SUITE));
         check(cpb_object_hasher_update(hasher, null(), 1), S::InvalidArgument);
@@ -359,6 +373,18 @@ fn the_memory_of_an_object_is_checked() {
     let other = u32::from(CipherSuite::Sm2Sm4GcmSm3.value());
     // SAFETY: as above.
     check(unsafe { cpb_object_hasher_init(place, start, size, other) }, if built { S::Ok } else { S::SuiteNotBuilt });
+}
+
+#[test]
+#[cfg_attr(
+    miri,
+    ignore = "devices of its own take many minutes under Miri, which runs one object in membership_tests.rs"
+)]
+fn a_reading_is_no_hash() {
+    let (network, object) = (Network::new(), hash_of(b""));
+    let reading = begin(&network, &object, 1, None).1;
+    // SAFETY: the memory of the reading outlives the call.
+    check(unsafe { cpb_object_hasher_update(reading.handle.cast(), null(), 0) }, S::InvalidArgument);
 }
 
 /// The application data `earlier` with another entry of `name`.
@@ -452,6 +478,10 @@ fn state_of(protocols: *mut ProtocolsHandle, core: *mut CoreHandle, held: &[u8])
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "devices of its own take many minutes under Miri, which runs one object in membership_tests.rs"
+)]
 fn the_application_data_of_a_group_are_asked_for() {
     let mut network = network();
     let (protocols, core, ..) = network.at(PHONE);

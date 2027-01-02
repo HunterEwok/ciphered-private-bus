@@ -21,6 +21,7 @@ use crate::ProtocolsStatus as S;
 use crate::device_tests::*;
 use crate::membership_api::*;
 use crate::memory::ProtocolsHandle;
+use crate::object_tests::{an_object_is_offered_and_read, takes_objects};
 use crate::structures::*;
 use crate::tests::{defined, enumerated};
 
@@ -84,7 +85,10 @@ type Send<'a> =
 
 impl Group {
     fn new() -> Self {
-        let mut network = Network::new();
+        Self::over(Network::new())
+    }
+
+    fn over(mut network: Network) -> Self {
         let (memory, host) = new_host(&host_config());
         for (device, longest_response) in [(LAMP, 0), (PHONE, 1)] {
             let (protocols, core, ..) = network.at(device);
@@ -381,9 +385,12 @@ fn a_short_code_brings_the_new_device() {
     group.came_with(door, exchange, "CONVEYED");
 }
 
+/// Under Miri this pair of devices alone runs an object and the messages that need no new device.
 #[test]
-fn a_code_ends_at_its_time_and_a_member_that_leaves_can_stay() {
-    let mut group = Group::new();
+fn an_object_is_read_a_code_ends_and_a_member_that_leaves_can_stay() {
+    let mut network = takes_objects(Network::new());
+    an_object_is_offered_and_read(&mut network);
+    let mut group = Group::over(network);
     let (exchange, _) = group.code_of_the_host();
     let lamp = group.network.devices[LAMP].core;
     group.network.now += u64::from(CODE_SECONDS) * 1000 + 1;
@@ -483,7 +490,6 @@ fn the_memory_of_a_host_is_checked_and_erased() {
     check(init(place, start, size, &raw const no_time), S::InvalidArgument);
     ok(init(place, start, size, good));
     assert_eq!(host.cast(), start);
-    assert!(memory.bytes_from(size).iter().all(|byte| *byte == NOT_ZERO), "nothing is written past the size");
     // SAFETY: the host is live, and then wiped.
     unsafe {
         ok(cpb_membership_host_allow(host, &raw const SOMEONE, true, false));
@@ -491,6 +497,7 @@ fn the_memory_of_a_host_is_checked_and_erased() {
     }
     let left = memory.bytes_from(0);
     assert!(left[size_of::<u32>()..size].iter().all(|byte| *byte == 0), "the wipe erases the host");
+    assert!(left[size..].iter().all(|byte| *byte == NOT_ZERO), "nothing is written past the size");
 }
 
 #[test]

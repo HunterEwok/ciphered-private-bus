@@ -17,9 +17,9 @@ use cpb_application_protocols_tests::protocols::{
     AT_MOST_ONCE, Definition, ModeRule, Offered, Protocols, configuration,
 };
 use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, ended_with, lamp_body, told, told_outcome};
-use cpb_application_protocols_tests::stand::{FILES, LAMP, OK, Stand, everything, lamp, limits};
+use cpb_application_protocols_tests::stand::{FILES, LAMP, OK, Stand, everything, lamp, limits, suite_of_the_run};
 use cpb_application_protocols_tests::test_name;
-use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
+use cpb_conformance::{Claim, Failure, Strength, check};
 use cpb_simulator::World;
 use cpb_simulator::device::DeviceConfig;
 
@@ -122,7 +122,7 @@ fn a_status_says_whether_it_passes() -> Result<(), Failure> {
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_null_pointer_is_refused() -> Result<(), Failure> {
     let test = test_name!("a_null_pointer_is_refused");
-    let config = configuration(limits(), &DeviceConfig::new(life_cycle_suite()).limits);
+    let config = configuration(limits(), &DeviceConfig::new(suite_of_the_run()?).limits);
     for (call, status) in calls_with_null(&config) {
         let refused = status == Status::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT;
         check_alone(test, "CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT", &format!("{call}: {status:?}"), refused)?;
@@ -135,7 +135,7 @@ fn a_null_pointer_is_refused() -> Result<(), Failure> {
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_configuration_that_cannot_be_is_refused() -> Result<(), Failure> {
     let test = test_name!("a_configuration_that_cannot_be_is_refused");
-    let good = configuration(limits(), &DeviceConfig::new(life_cycle_suite()).limits);
+    let good = configuration(limits(), &DeviceConfig::new(suite_of_the_run()?).limits);
     let (status, size) = memory_size(&good);
     check_alone(test, "a size for the limits of the tests", &format!("{status:?} {size}"), status == OK && size > 0)?;
     let mut small = good;

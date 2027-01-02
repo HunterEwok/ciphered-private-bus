@@ -65,10 +65,10 @@ hosts a group, with the cipher suite 0x0001:
 
 | | `release` | `microcontroller` |
 | --- | ---: | ---: |
-| Flash on an Arm Cortex-M4F, bytes | 599 800 | 357 476 |
-| Flash on a 32-bit RISC-V, bytes | 713 516 | 439 934 |
-| Deepest stack of a call on an Arm Cortex-M4F, bytes | 20 560 | 20 016 |
-| Deepest stack of a call on a 32-bit RISC-V, bytes | 20 528 | 19 952 |
+| Flash on an Arm Cortex-M4F, bytes | 547 824 | 356 324 |
+| Flash on a 32-bit RISC-V, bytes | 638 710 | 438 936 |
+| Deepest stack of a call on an Arm Cortex-M4F, bytes | 20 560 | 19 920 |
+| Deepest stack of a call on a 32-bit RISC-V, bytes | 20 528 | 19 872 |
 | Packet of 16 bytes, millions of instructions | 0.376 | 0.538 |
 | Packet of 1024 bytes, millions of instructions | 0.417 | 0.665 |
 | New session, millions of instructions | 42.192 | 46.562 |
@@ -89,4 +89,5 @@ python3 .github/scripts/measure_library.py stack cortex-m4f without-host-suite-0
 
 Cargo reads profiles only from the workspace it builds. A Rust program, which uses the crate `cpb`
 directly, sets the same in the profile of its own `Cargo.toml`, with `opt-level = "z"` for the
-packages of this repository it depends on.
+packages of this repository it depends on. With any profile it sets `codegen-units = 1`, as both
+profiles here do: a library compiled in several pieces may use more of the stack than it erases.

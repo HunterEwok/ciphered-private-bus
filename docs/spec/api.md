@@ -342,9 +342,14 @@ of the random generator stays below the application's own frames. Every call of 
 does so, and so do the functions for owner keys kept as bytes, which take no core (Section 8.1). The
 erasing needs no more stack than the build states, but a call that works with a secret now uses that
 stack whole each time, not only in its deepest case. Sealing or opening a packet erases only the
-small part that this work uses. The erasing goes as far as a library can: it reaches neither the
-registers of the processor, nor the stack above the call, which is the application's, nor what an
-interrupt or the operating system saved of either. It holds for the build profiles `release` and
+small part that this work uses. Before it erases the stack, the call overwrites the registers that a
+function need not preserve for its caller: the general-purpose ones and, on a 64-bit x86 or 64-bit
+Arm processor, the low 128 bits of the vector registers. A library cannot name a register, so this
+part is checked in the compiled library, and a test reads the registers after every call on 64-bit
+x86. The erasing goes as far as a library can: it reaches neither the upper part of a wider vector
+register, nor the floating-point registers of a microcontroller, nor the stack above the call,
+which is the application's, nor what an interrupt or the operating system saved of any of them. It
+holds for the build profiles `release` and
 `microcontroller` on the targets whose stack is measured; a build with other optimization, with its
 crates compiled in another number of pieces, or for another processor, may use more stack than is
 erased.
@@ -1302,8 +1307,9 @@ for and does what the core says; this section lists where an application can bre
 - **End of a core.** Memory of a core that is freed without `cpb_core_wipe` still holds the keys of
   the device until it is written over (Section 3.4).
 - **Secrets outside the memory of a core.** The library erases the stack that its work with a secret
-  used, and no more (Section 2.7): a register of the processor and a frame that an interrupt or the
-  operating system saved can still hold a part of a secret after a call. A device whose attacker
+  used and overwrites the registers that a function need not preserve, and no more (Section 2.7): the
+  upper part of a wide vector register, a floating-point register of a microcontroller and a frame
+  that an interrupt or the operating system saved can still hold a part of a secret after a call. A device whose attacker
   reads its memory needs the protection of its platform as well.
 - **Secret records.** A record with `secret` set holds a private key or a random seed in the clear
   (Section 5.2).

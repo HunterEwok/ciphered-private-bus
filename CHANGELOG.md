@@ -48,8 +48,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   key, of a private number of a signature and of the state of the random generator could stay on the stack after
   a call, also after `cpb_core_wipe`. The erasing needs no more stack than the build states, but such a call now
   uses that stack whole each time. On a 64-bit x86 processor a packet takes 1 to 2 percent longer, a new session
-  and a new group state up to 3 percent longer with the cipher suite 0x0001, and up to 8 percent in a build for
-  computers with the cipher suites 0x0003 and 0x0004. The registers of the processor and the stack of the
+  and a new group state up to 5 percent longer with the cipher suite 0x0001, and up to 8 percent in a build for
+  computers with the cipher suites 0x0003 and 0x0004. The call also overwrites the registers that a function
+  need not preserve for its caller, so that a part of a key left in one cannot come back to the stack; the upper
+  parts of wide vector registers, the floating-point registers of a microcontroller and the stack of the
   application are not erased. The promise holds for the build profiles `release` and `microcontroller` of this
   repository on the measured processors: 64-bit x86, 64-bit Arm, Arm Cortex-M4F and 32-bit RISC-V
   (`docs/spec/api.md`, Section 2.7).

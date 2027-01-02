@@ -462,11 +462,12 @@ class Configuration(unittest.TestCase):
 
     def test_every_build_has_a_limit_or_is_listed_as_one_without(self):
         config = m.read_config(m.CONFIG.read_text(encoding="utf-8"))
-        for target_name in config.targets:
+        for target_name, target_of_name in config.targets.items():
             for build in config.builds:
                 with self.subTest(target=target_name, build=build):
                     has_limit = config.limit(target_name, build) is not None
-                    self.assertNotEqual(has_limit, build in config.without_limit)
+                    needs_none = not target_of_name.has_stack_limits or build in config.without_limit
+                    self.assertNotEqual(has_limit, needs_none)
 
     def test_a_build_may_give_flags_to_the_compiler_of_rust(self):
         builds = m.read_config(m.CONFIG.read_text(encoding="utf-8")).builds
@@ -513,6 +514,16 @@ class Configuration(unittest.TestCase):
         text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.missing]\nfull = 1\n"
         with self.assertRaisesRegex(m.MeasureError, "names no target or no build"):
             m.read_config(text)
+
+    def test_a_limit_on_a_target_without_stack_limits_is_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.aarch64]\nfull = 1\n"
+        with self.assertRaisesRegex(m.MeasureError, "names a target without stack limits: aarch64"):
+            m.read_config(text)
+
+    def test_a_target_may_give_flags_to_the_compiler_of_c(self):
+        targets = m.read_config(m.CONFIG.read_text(encoding="utf-8")).targets
+        self.assertEqual(targets["x86_64"].c_flags, ())
+        self.assertIn("-nostdlibinc", targets["aarch64"].c_flags)
 
     def test_a_limit_of_flash_on_no_microcontroller_is_refused(self):
         text = m.CONFIG.read_text(encoding="utf-8")

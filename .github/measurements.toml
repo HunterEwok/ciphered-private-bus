@@ -16,6 +16,17 @@ pointer_bytes = 8
 return_address_bytes = 8
 outside_functions = ["bcmp", "memcmp", "memcpy", "memmove", "memset", "strlen"]
 
+# A computer or a phone: 64-bit Arm with an operating system. Its stack is measured for what the library erases
+# of it (crates/cpb/src/stack.rs) and has no limit.
+[target.aarch64]
+triple = "aarch64-unknown-linux-gnu"
+pointer_bytes = 8
+return_address_bytes = 0
+outside_functions = ["bcmp", "getauxval", "memcmp", "memcpy", "memmove", "memset", "strlen"]
+has_stack_limits = false
+# The headers that the library in C uses on a microcontroller, since a computer of another kind has none of Arm's.
+c_flags = ["-nostdlibinc", "-Ic/include"]
+
 # A microcontroller with an Arm Cortex-M4F core. The board of the example is the Nordic nRF52840.
 [target.cortex-m4f]
 triple = "thumbv7em-none-eabihf"
@@ -166,7 +177,7 @@ builds = [
 
 # The limits in bytes, by the names of the target and the build: a tenth more than was measured,
 # rounded up to a multiple of 1024. A build with neither a limit nor a place in the list above is
-# measured but does not pass the check.
+# measured but does not pass the check, unless the target has no limits.
 [deepest_stack_limit_bytes.x86_64]
 without-host-suite-0x0001 = 29696
 without-host-suite-0x0002-mldsa-native = 70656

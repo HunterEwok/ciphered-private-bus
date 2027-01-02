@@ -34,6 +34,7 @@ use crate::crypto::CryptoError;
 use crate::crypto::aead_stream::AeadStream;
 use crate::crypto::schedule::{MAX_KEY_LENGTH, MAX_NONCE_LENGTH, PacketKeys, packet_nonce};
 use crate::limits::{FailedOpen, SealLimit};
+use crate::stack;
 use crate::status::Status;
 
 /// The section of the kinds of packet and their directions.
@@ -533,7 +534,7 @@ impl Core<'_> {
         if let Some(sent) = self.write_name_packet(&held)? {
             return Ok(Some(Lending::whole(sent)));
         }
-        Ok(self.write_next_transfer_packet()?.map(Lending::whole))
+        Ok(self.write_next_transfer_packet()?.map(Lending::of_transfer))
     }
 
     /// Writes the next own line packet the core owes into the area of messages lent: to the host at once and
@@ -633,12 +634,14 @@ fn with_key_and_nonce<T>(
 ) -> Result<T, Failure> {
     let internal = |location| Failure::new(Status::Internal, SECTION_FAILED, location);
     let lengths = suite.lengths();
-    let mut record_key = Zeroizing::new([0; MAX_KEY_LENGTH]);
-    let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
-    let record_key = record_key.get_mut(..lengths.aead_key).ok_or_else(|| internal(here!()))?;
-    let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or_else(|| internal(here!()))?;
-    key_and_nonce(crypto, keys, sequence_number, record_key, nonce).map_err(|_| internal(here!()))?;
-    open(crypto, record_key, nonce).map_err(|_| internal(here!()))
+    stack::with_packet_work_erased(suite, || {
+        let mut record_key = Zeroizing::new([0; MAX_KEY_LENGTH]);
+        let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
+        let record_key = record_key.get_mut(..lengths.aead_key).ok_or_else(|| internal(here!()))?;
+        let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or_else(|| internal(here!()))?;
+        key_and_nonce(crypto, keys, sequence_number, record_key, nonce).map_err(|_| internal(here!()))?;
+        open(crypto, record_key, nonce).map_err(|_| internal(here!()))
+    })
 }
 
 /// Opens `sealed` in place with `key` and `nonce`; `false` if the tag does not match, and then
@@ -730,12 +733,14 @@ fn begin_packet<T>(
         PacketHeader { minor_version: OWN_MINOR_VERSION, key_pointer: *keys.send.key_pointer(), sequence_number };
     let header_bytes = header.to_bytes();
     header_area.copy_from_slice(&header_bytes);
-    let mut record_key = Zeroizing::new([0; MAX_KEY_LENGTH]);
-    let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
-    let record_key = record_key.get_mut(..lengths.aead_key).ok_or(CryptoError::Length)?;
-    let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or(CryptoError::Length)?;
-    key_and_nonce(crypto, &keys.send, sequence_number, record_key, nonce)?;
-    seal(crypto, record_key, nonce, &header_bytes).map(Some)
+    stack::with_packet_work_erased(suite, || {
+        let mut record_key = Zeroizing::new([0; MAX_KEY_LENGTH]);
+        let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
+        let record_key = record_key.get_mut(..lengths.aead_key).ok_or(CryptoError::Length)?;
+        let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or(CryptoError::Length)?;
+        key_and_nonce(crypto, &keys.send, sequence_number, record_key, nonce)?;
+        seal(crypto, record_key, nonce, &header_bytes).map(Some)
+    })
 }
 
 /// A packet that is sealed as its parts are lent: its header is written, and the content without

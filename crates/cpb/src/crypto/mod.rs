@@ -530,7 +530,7 @@ pub(crate) fn sign_with_new_draws<E>(
 
 /// The provider of `suite`, or `None` if this build does not have the suite.
 #[must_use]
-pub fn suite_crypto(suite: CipherSuite) -> Option<&'static dyn SuiteCrypto> {
+pub const fn suite_crypto(suite: CipherSuite) -> Option<&'static dyn SuiteCrypto> {
     match suite {
         #[cfg(feature = "suite-0x0001")]
         CipherSuite::P256ChaCha20Poly1305Sha256 => Some(&p256_chacha20poly1305::SUITE),

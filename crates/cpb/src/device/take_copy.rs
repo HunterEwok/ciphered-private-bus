@@ -258,9 +258,11 @@ impl Core<'_> {
         bytes: &[u8],
         recovery_key: &[u8],
     ) -> Result<(), Status> {
-        self.take_time(now);
-        let result = self.take_copy_part(copy_length, offset, bytes, recovery_key);
-        self.finish_management(result)
+        self.call(|core| {
+            core.take_time(now);
+            let result = core.take_copy_part(copy_length, offset, bytes, recovery_key);
+            core.finish_management(result)
+        })
     }
 
     /// Checks that the core can take a group copy now; the suite of its device key.

@@ -818,8 +818,15 @@ pub(crate) unsafe fn with_core(
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     match unsafe { live_object(handle) } {
-        // SAFETY: a live object holds a core, and no other reference to it exists during the call.
-        Ok(object) => work(unsafe { &mut *core_of(object) }).map_or_else(Status::value, |()| Status::Ok.value()),
+        Ok(object) => {
+            // SAFETY: a live object holds a core, and no other reference to it exists during the call.
+            let core = unsafe { &mut *core_of(object) };
+            #[cfg(test)]
+            let answer = crate::stack_tests::watched(handle, || work(core));
+            #[cfg(not(test))]
+            let answer = work(core);
+            answer.map_or_else(Status::value, |()| Status::Ok.value())
+        }
         Err(status) => status.value(),
     }
 }

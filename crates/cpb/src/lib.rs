@@ -38,5 +38,6 @@ pub mod device;
 pub(crate) mod limits;
 pub mod owner_key;
 pub(crate) mod signed;
+pub(crate) mod stack;
 pub mod status;
 pub(crate) mod tree;

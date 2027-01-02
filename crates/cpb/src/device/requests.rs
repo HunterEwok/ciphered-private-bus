@@ -58,19 +58,21 @@ impl Core<'_> {
     /// As [`Self::admission_request`]; `CPB_STATUS_INVALID_ARGUMENT` for a code number of no request the
     /// core holds; `CPB_STATUS_WRONG_STATE` for a device that a group state approved and not yet taken adds.
     pub fn drop_admission_request(&mut self, code_number: &[u8]) -> Result<(), Status> {
-        let result = self.check_admitting().and_then(|()| {
-            let unknown = || Failure::new(Status::InvalidArgument, SECTION_REQUESTS, here!());
-            let slot = self.request_by_number(code_number).ok_or_else(unknown)?;
-            let device = self.request_state(slot).map(|request| request.device).ok_or_else(unknown)?;
-            if self.approval_adds(&device)? {
-                return Err(Failure::new(Status::WrongState, SECTION_REQUESTS, here!()));
-            }
-            self.remove_refused_device(&device)?;
-            self.delete_request(slot, true);
-            self.step(SECTION_REQUESTS, here!());
-            Ok(())
-        });
-        self.finish_management(result)
+        self.call(|core| {
+            let result = core.check_admitting().and_then(|()| {
+                let unknown = || Failure::new(Status::InvalidArgument, SECTION_REQUESTS, here!());
+                let slot = core.request_by_number(code_number).ok_or_else(unknown)?;
+                let device = core.request_state(slot).map(|request| request.device).ok_or_else(unknown)?;
+                if core.approval_adds(&device)? {
+                    return Err(Failure::new(Status::WrongState, SECTION_REQUESTS, here!()));
+                }
+                core.remove_refused_device(&device)?;
+                core.delete_request(slot, true);
+                core.step(SECTION_REQUESTS, here!());
+                Ok(())
+            });
+            core.finish_management(result)
+        })
     }
 
     /// Whether a group state that is being approved, or was approved and is not taken yet, has a line of the

@@ -90,7 +90,7 @@ impl Core<'_> {
     /// As [`Self::certify_group_state`]; `CPB_STATUS_INVALID_ARGUMENT` for a key reference of no line
     /// of the group state, or of the host's own.
     pub fn suspend_member(&mut self, now: u64, member: &[u8]) -> Result<(), Status> {
-        self.host_function(now, Change::Suspension { member, suspended: true })
+        self.call(|core| core.host_function(now, Change::Suspension { member, suspended: true }))
     }
 
     /// Lifts the suspension of a group member, issues a new group state certificate and sends it
@@ -100,7 +100,7 @@ impl Core<'_> {
     ///
     /// As [`Self::suspend_member`].
     pub fn cancel_suspension(&mut self, now: u64, member: &[u8]) -> Result<(), Status> {
-        self.host_function(now, Change::Suspension { member, suspended: false })
+        self.call(|core| core.host_function(now, Change::Suspension { member, suspended: false }))
     }
 
     /// Issues a group state certificate again, with the suspensions and key revocations in force,
@@ -115,7 +115,7 @@ impl Core<'_> {
     /// state; `CPB_STATUS_NUMBER_EXHAUSTED` at the largest host number, until a new group state
     /// (format 13.2).
     pub fn certify_group_state(&mut self, now: u64) -> Result<(), Status> {
-        self.host_function(now, Change::None)
+        self.call(|core| core.host_function(now, Change::None))
     }
 
     fn host_function(&mut self, now: u64, change: Change<'_>) -> Result<(), Status> {

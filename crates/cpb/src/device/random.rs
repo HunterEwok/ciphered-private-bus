@@ -41,24 +41,16 @@ use crate::status::Status;
 /// item 11).
 pub const MIN_ENTROPY_LENGTH: usize = 48;
 
-/// Where the application's bytes wait before the seed of this startup is made.
-#[derive(Default)]
-enum Pool {
-    /// Fewer than [`MIN_ENTROPY_LENGTH`] bytes, as they came.
-    #[default]
-    Gathering,
-    /// A generator made from the first [`MIN_ENTROPY_LENGTH`] bytes, with every later part taken in.
-    Generator(HmacDrbg),
-}
-
-/// The state of the generator of this startup.
-enum Startup {
-    /// No seed of this startup yet.
+/// How far the seed of this startup is. Its generator stays in one place through all of them: a generator
+/// that is moved leaves a copy of itself.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum StartupSeed {
+    /// No seed of this startup yet, and no generator.
     None,
     /// Made, with its number among the seeds of this object, and not yet stored.
-    Made { generator: HmacDrbg, seed_number: u32 },
-    /// Stored: it gives keys and random values.
-    Stored(HmacDrbg),
+    Made(u32),
+    /// Stored: the generator gives keys and random values.
+    Stored,
 }
 
 /// What keeps a value from being made.
@@ -95,8 +87,11 @@ pub(crate) struct RandomSource {
     persistent: Option<HmacDrbg>,
     gathered: Zeroizing<[u8; MIN_ENTROPY_LENGTH]>,
     gathered_length: usize,
-    pool: Pool,
-    startup: Startup,
+    /// Made from the first [`MIN_ENTROPY_LENGTH`] bytes that wait, with every later part taken in; before
+    /// that many came, they wait in `gathered`.
+    pool: Option<HmacDrbg>,
+    startup: Option<HmacDrbg>,
+    startup_seed: StartupSeed,
     made_seeds: u32,
 }
 
@@ -124,8 +119,9 @@ impl RandomSource {
             persistent: None,
             gathered: Zeroizing::new([0; MIN_ENTROPY_LENGTH]),
             gathered_length: 0,
-            pool: Pool::Gathering,
-            startup: Startup::None,
+            pool: None,
+            startup: None,
+            startup_seed: StartupSeed::None,
             made_seeds: 0,
         }
     }
@@ -133,7 +129,7 @@ impl RandomSource {
     /// Whether the seed of this startup is made, stored or not.
     #[must_use]
     pub(crate) const fn startup_seed_made(&self) -> bool {
-        !matches!(self.startup, Startup::None)
+        !matches!(self.startup_seed, StartupSeed::None)
     }
 
     /// Whether the seed of this startup is made or can be.
@@ -142,7 +138,7 @@ impl RandomSource {
     ///
     /// [`NotReady::NeedsEntropy`], as [`Self::make_startup_seed`] would give.
     pub(crate) const fn check_startup_seed(&self) -> Result<(), NotReady> {
-        if !self.startup_seed_made() && self.persistent.is_none() && matches!(self.pool, Pool::Gathering) {
+        if !self.startup_seed_made() && self.persistent.is_none() && self.pool.is_none() {
             return Err(NotReady::NeedsEntropy);
         }
         Ok(())
@@ -172,13 +168,14 @@ impl RandomSource {
     ///
     /// [`NotReady::Exhausted`] if a generator has served its last request.
     pub(crate) fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), NotReady> {
-        match &mut self.startup {
-            Startup::Stored(generator) => return take_in(generator, bytes),
-            // The bytes wait for the next seed too: this one is not stored yet, and may never be.
-            Startup::Made { generator, .. } => take_in(generator, bytes)?,
-            Startup::None => {}
+        if let Some(generator) = &mut self.startup {
+            take_in(generator, bytes)?;
+            // The bytes wait for the next seed too while this one is not stored: it may never be.
+            if self.startup_seed == StartupSeed::Stored {
+                return Ok(());
+            }
         }
-        if let Pool::Generator(pool) = &mut self.pool {
+        if let Some(pool) = &mut self.pool {
             return take_in(pool, bytes);
         }
         let room = MIN_ENTROPY_LENGTH.saturating_sub(self.gathered_length);
@@ -189,11 +186,10 @@ impl RandomSource {
             self.gathered_length = end;
         }
         if self.gathered_length == MIN_ENTROPY_LENGTH {
-            let mut pool = HmacDrbg::instantiate(self.gathered.as_slice(), &[], &[]);
+            let pool = HmacDrbg::instantiate_in(&mut self.pool, self.gathered.as_slice(), &[], &[]);
             self.gathered.zeroize();
             self.gathered_length = 0;
-            take_in(&mut pool, rest)?;
-            self.pool = Pool::Generator(pool);
+            take_in(pool, rest)?;
         }
         Ok(())
     }
@@ -210,22 +206,23 @@ impl RandomSource {
         let seed_number = self.made_seeds.checked_add(1).ok_or(NotReady::Exhausted)?;
         let mut additional = Zeroizing::new([0; MIN_ENTROPY_LENGTH]);
         let additional_length = match (&mut self.persistent, &mut self.pool) {
-            (None, Pool::Gathering) => return Err(NotReady::NeedsEntropy),
-            (None, Pool::Generator(_)) => 0,
-            (Some(_), Pool::Gathering) => {
+            (None, None) => return Err(NotReady::NeedsEntropy),
+            (None, Some(_)) => 0,
+            (Some(_), None) => {
                 let waiting = self.gathered.get(..self.gathered_length).unwrap_or(&[]);
                 additional.get_mut(..waiting.len()).ok_or(NotReady::Exhausted)?.copy_from_slice(waiting);
                 waiting.len()
             }
-            (Some(_), Pool::Generator(pool)) => {
+            (Some(_), Some(pool)) => {
                 pool.generate(additional.as_mut_slice(), &[]).map_err(exhausted)?;
                 MIN_ENTROPY_LENGTH
             }
         };
         if self.persistent.is_none()
-            && let Pool::Generator(pool) = core::mem::take(&mut self.pool)
+            && let Some(pool) = &self.pool
         {
-            self.persistent = Some(pool);
+            pool.copy_into(&mut self.persistent);
+            self.pool = None;
         }
         let persistent = self.persistent.as_mut().ok_or(NotReady::NeedsEntropy)?;
         let mut seed = Zeroizing::new([0; MIN_ENTROPY_LENGTH]);
@@ -233,7 +230,8 @@ impl RandomSource {
             .generate(seed.as_mut_slice(), additional.get(..additional_length).unwrap_or(&[]))
             .map_err(exhausted)?;
         self.erase_waiting_bytes();
-        self.startup = Startup::Made { generator: HmacDrbg::instantiate(seed.as_slice(), &[], &[]), seed_number };
+        HmacDrbg::instantiate_in(&mut self.startup, seed.as_slice(), &[], &[]);
+        self.startup_seed = StartupSeed::Made(seed_number);
         self.made_seeds = seed_number;
         Ok(seed_number)
     }
@@ -242,17 +240,15 @@ impl RandomSource {
     /// that generator of this startup gives values from now on. It took the bytes that wait too, and no
     /// other seed of this startup follows: they are erased.
     pub(crate) fn seed_stored(&mut self, seed_number: u32) {
-        if matches!(&self.startup, Startup::Made { seed_number: made, .. } if *made == seed_number)
-            && let Startup::Made { generator, .. } = core::mem::replace(&mut self.startup, Startup::None)
-        {
-            self.startup = Startup::Stored(generator);
+        if self.startup_seed == StartupSeed::Made(seed_number) {
+            self.startup_seed = StartupSeed::Stored;
             self.erase_waiting_bytes();
         }
     }
 
     /// Erases the bytes of the application that wait for a seed.
     fn erase_waiting_bytes(&mut self) {
-        self.pool = Pool::Gathering;
+        self.pool = None;
         self.gathered.zeroize();
         self.gathered_length = 0;
     }
@@ -261,15 +257,16 @@ impl RandomSource {
     /// stored, the generator made from it is erased and gives nothing, and the next need makes a
     /// new seed (`api.md` 5.2), with the bytes the application gave meanwhile.
     pub(crate) fn seed_not_stored(&mut self, seed_number: u32) {
-        if matches!(&self.startup, Startup::Made { seed_number: made, .. } if *made == seed_number) {
-            self.startup = Startup::None;
+        if self.startup_seed == StartupSeed::Made(seed_number) {
+            self.startup = None;
+            self.startup_seed = StartupSeed::None;
         }
     }
 
     /// Whether the generator of this startup gives bytes: its seed is stored.
     #[must_use]
     pub(crate) const fn can_fill(&self) -> bool {
-        matches!(self.startup, Startup::Stored(_))
+        matches!(self.startup_seed, StartupSeed::Stored)
     }
 
     /// Fills `out` from the generator of this startup.
@@ -280,10 +277,10 @@ impl RandomSource {
     /// [`NotReady::SeedNotStored`] before its record is confirmed, [`NotReady::Exhausted`] if the
     /// generator has served its last request.
     pub(crate) fn fill(&mut self, out: &mut [u8]) -> Result<(), NotReady> {
-        match &mut self.startup {
-            Startup::None => Err(NotReady::NoStartupSeed),
-            Startup::Made { .. } => Err(NotReady::SeedNotStored),
-            Startup::Stored(generator) => generator.generate(out, &[]).map_err(exhausted),
+        match (self.startup_seed, &mut self.startup) {
+            (StartupSeed::None, _) | (_, None) => Err(NotReady::NoStartupSeed),
+            (StartupSeed::Made(_), Some(_)) => Err(NotReady::SeedNotStored),
+            (StartupSeed::Stored, Some(generator)) => generator.generate(out, &[]).map_err(exhausted),
         }
     }
 
@@ -309,8 +306,9 @@ impl RandomSource {
         self.persistent.is_none()
             && self.gathered_length == 0
             && self.gathered.iter().all(|byte| *byte == 0)
-            && matches!(self.pool, Pool::Gathering)
-            && matches!(self.startup, Startup::None)
+            && self.pool.is_none()
+            && self.startup.is_none()
+            && self.startup_seed == StartupSeed::None
             && self.made_seeds == 0
     }
 
@@ -328,7 +326,9 @@ impl RandomSource {
         )
     ))]
     pub(super) fn leave_requests_for_tests(&mut self, requests: u64) {
-        if let Startup::Stored(generator) = &mut self.startup {
+        if self.can_fill()
+            && let Some(generator) = &mut self.startup
+        {
             let (value, key, _) = generator.state();
             let served = crate::crypto::drbg::RESEED_INTERVAL.saturating_sub(requests).saturating_add(1);
             *generator = HmacDrbg::from_state(*value, *key, served);

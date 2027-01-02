@@ -281,6 +281,22 @@ fn a_transfer_goes_from_one_member_to_another_and_ends_with_its_last_packet() {
 }
 
 #[test]
+fn a_packet_of_a_transfer_erases_no_more_of_the_stack_than_its_sealing_and_opening_used() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let number = open(&mut nodes, FIRST, SECOND).unwrap();
+    send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET.get(), false, PAYLOAD).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    let erasings = crate::stack::unit_watch::erasings_of_all(|| {
+        send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET.plus(1).get(), false, OTHER_PAYLOAD).unwrap();
+        assert_eq!(settle(&mut nodes), []);
+    });
+    assert_eq!(erasings, 0);
+    let (_, payloads) = events_of(&mut nodes, SECOND);
+    assert_eq!(payloads, [PAYLOAD.to_vec(), OTHER_PAYLOAD.to_vec()]);
+}
+
+#[test]
 fn the_application_gives_data_packets_only_as_the_text_allows() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);

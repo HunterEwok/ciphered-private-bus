@@ -18,6 +18,7 @@ use crate::codec::CipherSuite;
 use crate::crypto::drbg::HmacDrbg;
 use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, library_signer, sign_with_new_draws, suite_crypto};
 use crate::device::random::MIN_ENTROPY_LENGTH;
+use crate::stack;
 use crate::status::Status;
 
 /// The form of the private key that this library writes and reads.
@@ -81,7 +82,9 @@ pub fn make_owner_key_pair(
     private_key: &mut [u8],
     public_key: &mut [u8],
 ) -> Result<(), Status> {
-    let made = make(cipher_suite, random_bytes, private_key, public_key);
+    let suite = supported(cipher_suite);
+    let made =
+        suite.and_then(|suite| stack::with_all_erased(suite, || make(suite, random_bytes, private_key, public_key)));
     if made.is_err() {
         private_key.zeroize();
         public_key.zeroize();
@@ -90,11 +93,11 @@ pub fn make_owner_key_pair(
 }
 
 /// The work of [`make_owner_key_pair`].
-fn make(cipher_suite: u32, random_bytes: &[u8], private_key: &mut [u8], public_key: &mut [u8]) -> Result<(), Status> {
-    let suite = supported(cipher_suite)?;
+fn make(suite: CipherSuite, random_bytes: &[u8], private_key: &mut [u8], public_key: &mut [u8]) -> Result<(), Status> {
     let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
     let signer = library_signer(crypto).ok_or(Status::NotBuilt)?;
-    let mut generator = generator_of(random_bytes, KEY_PAIR_PURPOSE)?;
+    let mut place = None;
+    let generator = generator_of(&mut place, random_bytes, KEY_PAIR_PURPOSE)?;
     let private = private_place(suite, private_key)?;
     let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
     let length = crypto.private_lengths().signature(Signer::Owner).candidate;
@@ -148,7 +151,9 @@ pub fn make_owner_key_pair_from_seed(
     private_key: &mut [u8],
     public_key: &mut [u8],
 ) -> Result<(), Status> {
-    let made = make_from_seed(cipher_suite, seed, private_key, public_key);
+    let suite = supported(cipher_suite);
+    let made =
+        suite.and_then(|suite| stack::with_all_erased(suite, || make_from_seed(suite, seed, private_key, public_key)));
     if made.is_err() {
         private_key.zeroize();
         public_key.zeroize();
@@ -157,8 +162,12 @@ pub fn make_owner_key_pair_from_seed(
 }
 
 /// The work of [`make_owner_key_pair_from_seed`].
-fn make_from_seed(cipher_suite: u32, seed: &[u8], private_key: &mut [u8], public_key: &mut [u8]) -> Result<(), Status> {
-    let suite = supported(cipher_suite)?;
+fn make_from_seed(
+    suite: CipherSuite,
+    seed: &[u8],
+    private_key: &mut [u8],
+    public_key: &mut [u8],
+) -> Result<(), Status> {
     let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
     let signer = library_signer(crypto).ok_or(Status::NotBuilt)?;
     if seed.len() != crypto.private_lengths().signature(Signer::Owner).candidate {
@@ -211,7 +220,9 @@ pub fn sign_with_owner_key(
     content: &[u8],
     signature: &mut [u8],
 ) -> Result<(), Status> {
-    let signed = sign(cipher_suite, private_key, random_bytes, content, signature);
+    let suite = supported(cipher_suite);
+    let signed = suite
+        .and_then(|suite| stack::with_all_erased(suite, || sign(suite, private_key, random_bytes, content, signature)));
     if signed.is_err() {
         signature.zeroize();
     }
@@ -220,13 +231,12 @@ pub fn sign_with_owner_key(
 
 /// The work of [`sign_with_owner_key`].
 fn sign(
-    cipher_suite: u32,
+    suite: CipherSuite,
     private_key: &[u8],
     random_bytes: &[u8],
     content: &[u8],
     signature: &mut [u8],
 ) -> Result<(), Status> {
-    let suite = supported(cipher_suite)?;
     let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
     let signer = library_signer(crypto).ok_or(Status::NotBuilt)?;
     let lengths = crypto.private_lengths().signature(Signer::Owner);
@@ -238,7 +248,8 @@ fn sign(
     {
         return Err(Status::InvalidArgument);
     }
-    let mut generator = generator_of(random_bytes, SIGNATURE_PURPOSE)?;
+    let mut place = None;
+    let generator = generator_of(&mut place, random_bytes, SIGNATURE_PURPOSE)?;
     let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
     let randomness = drawn.get_mut(..lengths.randomness).ok_or(Status::Internal)?;
     // A signature that asks for a new random value gets the next bytes of the same generator.
@@ -263,12 +274,16 @@ fn supported(cipher_suite: u32) -> Result<CipherSuite, Status> {
 }
 
 /// The generator made from all of `random_bytes` for `purpose`, as the first seed of a core is: the
-/// nonce is part of the bytes (NIST SP 800-90A, Section 8.6.7).
-fn generator_of(random_bytes: &[u8], purpose: &[u8]) -> Result<HmacDrbg, Status> {
+/// nonce is part of the bytes (NIST SP 800-90A, Section 8.6.7). It stays in `place`.
+fn generator_of<'p>(
+    place: &'p mut Option<HmacDrbg>,
+    random_bytes: &[u8],
+    purpose: &[u8],
+) -> Result<&'p mut HmacDrbg, Status> {
     if random_bytes.len() < MIN_ENTROPY_LENGTH {
         return Err(Status::NeedsEntropy);
     }
-    Ok(HmacDrbg::instantiate(random_bytes, &[], purpose))
+    Ok(HmacDrbg::instantiate_in(place, random_bytes, &[], purpose))
 }
 
 #[cfg(test)]

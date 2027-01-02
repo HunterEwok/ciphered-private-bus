@@ -33,8 +33,8 @@ use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
     Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, LineIndex,
-    MESSAGE_HEADER_LENGTH, MessageKind, Number, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet,
-    named_cipher_suite, read_message_header,
+    MESSAGE_HEADER_LENGTH, MessageKind, Number, PACKET_HEADER_LENGTH, PacketKind, SliceWriter, label,
+    longer_than_any_packet, named_cipher_suite, read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -210,20 +210,22 @@ impl Core<'_> {
         offset: u64,
         part: &[u8],
     ) -> Result<(), Status> {
-        self.take_time(now);
-        let result = self.check_serves().and_then(|()| self.take_part(from, message_length, offset, part));
-        match result {
-            Ok(None) => {
-                self.advance_and_log();
-                Ok(())
+        self.frequent_call(|core| {
+            core.take_time(now);
+            let result = core.check_serves().and_then(|()| core.take_part(from, message_length, offset, part));
+            match result {
+                Ok(None) => {
+                    core.advance_and_log();
+                    Ok(())
+                }
+                Ok(Some(Refusal::Discard(discard))) => {
+                    core.log_discard(discard);
+                    core.advance_and_log();
+                    Err(Status::Discarded)
+                }
+                Ok(Some(Refusal::Failure(failure))) | Err(failure) => core.finish_and_advance(Err(failure)),
             }
-            Ok(Some(Refusal::Discard(discard))) => {
-                self.log_discard(discard);
-                self.advance_and_log();
-                Err(Status::Discarded)
-            }
-            Ok(Some(Refusal::Failure(failure))) | Err(failure) => self.finish_and_advance(Err(failure)),
-        }
+        })
     }
 
     /// Queues the log record of a discarded message and keeps it as the last error (`api.md`
@@ -291,11 +293,14 @@ impl Core<'_> {
                 .get_mut(start..start.saturating_add(part.len()))
                 .ok_or_else(|| invalid(here!()))?;
             place.copy_from_slice(part);
-        } else if let Err(failure) = self.take_long_part(&receiving, start, part) {
-            // Nothing of a message that the core failed to read is held, and no part of it follows.
-            self.receiving = None;
-            self.drop_long_message();
-            return Err(failure);
+        } else {
+            self.note_secrets_left(true);
+            if let Err(failure) = self.take_long_part(&receiving, start, part) {
+                // Nothing of a message that the core failed to read is held, and no part of it follows.
+                self.receiving = None;
+                self.drop_long_message();
+                return Err(failure);
+            }
         }
         if end < message_length {
             self.receiving = Some(Receiving { received: end, ..receiving });
@@ -317,6 +322,11 @@ impl Core<'_> {
         };
         zeroize::Zeroize::zeroize(&mut *area);
         self.areas.message_in = area;
+        // A packet of a transfer, or one that opens under no key, is opened without a secret left on the stack.
+        self.note_secrets_left(
+            self.receiving_kind != Some(MessageKind::Packet)
+                || !matches!(self.receiving_packet_kind, None | Some(PacketKind::Setup | PacketKind::Data)),
+        );
         match result {
             Ok(()) => Ok(None),
             Err(refusal) => Ok(Some(refusal)),

@@ -46,6 +46,7 @@ use super::transfers::{QueueSlot, TransferSlot};
 use super::window;
 use crate::codec::{CipherSuite, MAX_MEMBERS, MAX_PAYLOAD_LENGTH, REGISTERED_SUITES};
 use crate::crypto::{Signer, suite_crypto};
+use crate::stack;
 use crate::status::Status;
 
 /// `cpb_core_limits`: how much a core holds (`api.md` 10).
@@ -118,6 +119,8 @@ pub const MAX_OBJECT_SIZE: usize = isize::MAX.unsigned_abs();
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Config {
     suites: [Option<CipherSuite>; MAX_CONFIGURED_SUITES],
+    /// The one whose calls use the most of the stack.
+    deepest_suite: CipherSuite,
     limits: Limits,
     device_key_location: KeyLocation,
     default_receive_limit: u32,
@@ -144,9 +147,7 @@ impl Config {
         if device_key_location == KeyLocation::InLibrary && !cfg!(any(test, feature = "key-in-library")) {
             return Err(Failure::new(Status::NotBuilt, SECTION_START, here!()));
         }
-        if suites.is_empty() {
-            return Err(invalid(here!()));
-        }
+        let deepest_suite = stack::deepest_of(suites.iter().copied()).ok_or_else(|| invalid(here!()))?;
         let mut held = [None; MAX_CONFIGURED_SUITES];
         for (position, suite) in suites.iter().enumerate() {
             if suite_crypto(*suite).is_none() {
@@ -170,12 +171,17 @@ impl Config {
         if limits.max_hosted_members > 0 && limits.kept_owner_key_updates < MIN_KEPT_OWNER_KEY_UPDATES {
             return Err(Failure::new(Status::InvalidArgument, SECTION_LIMITS, here!()));
         }
-        Ok(Self { suites: held, limits, device_key_location, default_receive_limit })
+        Ok(Self { suites: held, deepest_suite, limits, device_key_location, default_receive_limit })
     }
 
     /// The cipher suites of the configuration, in the order given.
     pub fn suites(&self) -> impl Iterator<Item = CipherSuite> + '_ {
         self.suites.iter().flatten().copied()
+    }
+
+    /// The cipher suite of the configuration whose calls use the most of the stack.
+    pub(crate) const fn deepest_suite(&self) -> CipherSuite {
+        self.deepest_suite
     }
 
     /// Whether the configuration names `suite`.

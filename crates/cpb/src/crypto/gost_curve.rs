@@ -21,7 +21,7 @@
 
 use crypto_bigint::ctutils::{CtEq, CtLt, CtSelect};
 use crypto_bigint::modular::{FixedMontyForm, FixedMontyParams};
-use crypto_bigint::{Choice, NonZero, Odd, Uint};
+use crypto_bigint::{Choice, Limb, NonZero, Odd, Uint};
 use zeroize::Zeroizing;
 
 use super::CryptoError;
@@ -290,14 +290,22 @@ impl<const LIMBS: usize> Curve<LIMBS> {
         Ok(())
     }
 
-    /// A scalar from `0 < d < q`, little-endian, else [`CryptoError::NotAKey`].
-    pub(super) fn private_scalar(&self, bytes: &[u8]) -> Result<Zeroizing<Uint<LIMBS>>, CryptoError> {
+    /// Writes a scalar from `0 < d < q`, little-endian, into `scalar`, else [`CryptoError::NotAKey`] and
+    /// zero. It is made in the place of the caller, who erases it: a scalar that is returned leaves a copy
+    /// of itself.
+    pub(super) fn private_scalar(&self, bytes: &[u8], scalar: &mut Uint<LIMBS>) -> Result<(), CryptoError> {
         if bytes.len() != Self::BYTES {
             return Err(CryptoError::Length);
         }
-        let scalar = Zeroizing::new(Uint::<LIMBS>::from_le_slice(bytes));
+        for (limb, bytes) in scalar.as_mut_limbs().iter_mut().zip(bytes.chunks_exact(Limb::BYTES)) {
+            *limb = Limb::from_le_bytes(bytes.try_into().map_err(|_| CryptoError::Length)?);
+        }
         let in_range = scalar.ct_lt(&self.order.get_copy()).and(scalar.is_nonzero());
-        if in_range.to_bool() { Ok(scalar) } else { Err(CryptoError::NotAKey) }
+        if in_range.to_bool() {
+            return Ok(());
+        }
+        zeroize::Zeroize::zeroize(scalar);
+        Err(CryptoError::NotAKey)
     }
 
     /// Writes the public key `d · P` of the private scalar `private`.

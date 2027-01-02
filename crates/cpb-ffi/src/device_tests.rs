@@ -34,6 +34,7 @@ use cpb::status::Status;
 use crate::core_api::*;
 use crate::peer_api::cpb_core_receive;
 use crate::session_api::{Transmit, cpb_core_poll_transmit};
+use crate::stack_tests::make_public;
 
 /// The suite of the group of four.
 #[cfg(feature = "suite-0x0001")]
@@ -141,6 +142,9 @@ pub(crate) fn written_records(core: *mut CoreHandle) -> Vec<(u32, Vec<u8>)> {
             record.extend_from_slice(unsafe { slice::from_raw_parts(store.part.bytes, store.part.length) });
         }
         if u64::try_from(record.len()).unwrap() == store.record_length {
+            if !store.secret {
+                make_public(0, &record);
+            }
             records.push((store.record_kind, core::mem::take(&mut record)));
             // SAFETY: the core is live.
             let confirmed =
@@ -283,6 +287,7 @@ fn next_part(devices: &[Device], sender: usize, round: usize) -> Option<CarriedP
         // SAFETY: the part is lent until the next call of the sender, and has bytes.
         unsafe { slice::from_raw_parts(transmit.part.bytes, transmit.part.length) }.to_vec()
     };
+    make_public(transmit.offset, &bytes);
     Some(CarriedPart {
         round,
         sender,

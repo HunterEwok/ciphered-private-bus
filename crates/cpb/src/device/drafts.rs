@@ -225,8 +225,10 @@ impl Core<'_> {
     /// `CPB_STATUS_NOT_HOST` on a device that neither hosts the group nor is to; `CPB_STATUS_STOPPED` once
     /// stopped.
     pub fn draft_begin(&mut self) -> Result<(), Status> {
-        let result = self.begin_draft();
-        self.finish(result)
+        self.call(|core| {
+            let result = core.begin_draft();
+            core.finish(result)
+        })
     }
 
     fn begin_draft(&mut self) -> Result<(), Failure> {
@@ -280,8 +282,10 @@ impl Core<'_> {
     /// `CPB_STATUS_INVALID_ARGUMENT` for a code number of no admission request, a device that has a line,
     /// or bytes that are no display name; `CPB_STATUS_CAPACITY` for one line more than the core hosts.
     pub fn draft_add_member(&mut self, code_number: Option<&[u8]>, name: &[u8]) -> Result<LineIndex, Status> {
-        let result = self.add_draft_line(code_number, name);
-        self.finish(result)
+        self.call(|core| {
+            let result = core.add_draft_line(code_number, name);
+            core.finish(result)
+        })
     }
 
     fn add_draft_line(&mut self, code_number: Option<&[u8]>, name: &[u8]) -> Result<LineIndex, Failure> {
@@ -338,8 +342,10 @@ impl Core<'_> {
     /// As [`Self::draft_add_member`]; `CPB_STATUS_INVALID_ARGUMENT` for a device without a line, and for
     /// this device, the host of the draft.
     pub fn draft_remove_member(&mut self, device: &[u8]) -> Result<(), Status> {
-        let result = self.remove_draft_line(device);
-        self.finish(result)
+        self.call(|core| {
+            let result = core.remove_draft_line(device);
+            core.finish(result)
+        })
     }
 
     fn remove_draft_line(&mut self, device: &[u8]) -> Result<(), Failure> {
@@ -413,8 +419,10 @@ impl Core<'_> {
         count: u16,
         allowed: bool,
     ) -> Result<(), Status> {
-        let result = self.set_draft_permissions(sender, first_receiver, count, allowed);
-        self.finish(result)
+        self.call(|core| {
+            let result = core.set_draft_permissions(sender, first_receiver, count, allowed);
+            core.finish(result)
+        })
     }
 
     fn set_draft_permissions(
@@ -448,16 +456,18 @@ impl Core<'_> {
     ///
     /// As [`Self::draft_add_member`]; `CPB_STATUS_INVALID_ARGUMENT` for 0 seconds.
     pub fn draft_set_session_lifetime(&mut self, seconds: u32) -> Result<(), Status> {
-        let result = self.open_draft().and_then(|(_, draft)| {
-            if seconds < MIN_SESSION_LIFETIME {
-                return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
-            }
-            Ok(Draft { lifetime: Some(seconds), ..draft })
-        });
-        let draft = self.finish(result)?;
-        self.management.draft = Some(draft);
-        self.step(SECTION_DRAFT, here!());
-        Ok(())
+        self.call(|core| {
+            let result = core.open_draft().and_then(|(_, draft)| {
+                if seconds < MIN_SESSION_LIFETIME {
+                    return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
+                }
+                Ok(Draft { lifetime: Some(seconds), ..draft })
+            });
+            let draft = core.finish(result)?;
+            core.management.draft = Some(draft);
+            core.step(SECTION_DRAFT, here!());
+            Ok(())
+        })
     }
 
     /// Sets the display name of the group (`cpb_core_draft_set_group_name`; goal 2).
@@ -466,19 +476,21 @@ impl Core<'_> {
     ///
     /// As [`Self::draft_add_member`]; `CPB_STATUS_INVALID_ARGUMENT` for bytes that are no display name.
     pub fn draft_set_group_name(&mut self, name: &[u8]) -> Result<(), Status> {
-        let result = self.open_draft().and_then(|_| {
-            if !is_display_name(name) {
-                return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
-            }
-            self.areas
-                .draft
-                .get_mut(..NAME_ROOM)
-                .and_then(|room| put_name(room, None, name))
-                .ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))
-        });
-        self.finish(result)?;
-        self.step(SECTION_DRAFT, here!());
-        Ok(())
+        self.call(|core| {
+            let result = core.open_draft().and_then(|_| {
+                if !is_display_name(name) {
+                    return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
+                }
+                core.areas
+                    .draft
+                    .get_mut(..NAME_ROOM)
+                    .and_then(|room| put_name(room, None, name))
+                    .ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))
+            });
+            core.finish(result)?;
+            core.step(SECTION_DRAFT, here!());
+            Ok(())
+        })
     }
 
     /// Sets the application data hash of the group state (`cpb_core_draft_set_application_data_hash`;
@@ -489,19 +501,21 @@ impl Core<'_> {
     /// As [`Self::draft_add_member`]; `CPB_STATUS_INVALID_ARGUMENT` for a length other than Nh of the
     /// cipher suite of the group.
     pub fn draft_set_application_data_hash(&mut self, hash: &[u8]) -> Result<(), Status> {
-        let result = self.open_draft().and_then(|(suite, _)| {
-            if hash.len() != suite.lengths().hash {
-                return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
-            }
-            self.areas
-                .draft
-                .get_mut(data_hash_range(suite))
-                .map(|room| room.copy_from_slice(hash))
-                .ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))
-        });
-        self.finish(result)?;
-        self.step(SECTION_DRAFT, here!());
-        Ok(())
+        self.call(|core| {
+            let result = core.open_draft().and_then(|(suite, _)| {
+                if hash.len() != suite.lengths().hash {
+                    return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
+                }
+                core.areas
+                    .draft
+                    .get_mut(data_hash_range(suite))
+                    .map(|room| room.copy_from_slice(hash))
+                    .ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))
+            });
+            core.finish(result)?;
+            core.step(SECTION_DRAFT, here!());
+            Ok(())
+        })
     }
 
     // ---------------------------------------------------------------------------------------

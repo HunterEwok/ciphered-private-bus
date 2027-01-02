@@ -88,13 +88,38 @@ impl HmacDrbg {
     /// (Section 10.1.2.3). The seed material is the concatenation of the three.
     #[must_use]
     pub fn instantiate(entropy_input: &[u8], nonce: &[u8], personalization: &[u8]) -> Self {
-        let mut drbg = Self {
-            value: [INITIAL_VALUE_BYTE; OUTPUT_LENGTH],
-            key: [INITIAL_KEY_BYTE; OUTPUT_LENGTH],
-            reseed_counter: FIRST_REQUEST,
-        };
+        let mut drbg = Self::UNSEEDED;
         drbg.update(&[entropy_input, nonce, personalization]);
         drbg
+    }
+
+    /// The working state that the seed material is taken into (Section 10.1.2.3, steps 3 to 5).
+    const UNSEEDED: Self = Self {
+        value: [INITIAL_VALUE_BYTE; OUTPUT_LENGTH],
+        key: [INITIAL_KEY_BYTE; OUTPUT_LENGTH],
+        reseed_counter: FIRST_REQUEST,
+    };
+
+    /// As [`Self::instantiate`], in the place where the generator stays: a value that is returned
+    /// leaves a copy of itself where it was made.
+    pub(crate) fn instantiate_in<'p>(
+        place: &'p mut Option<Self>,
+        entropy_input: &[u8],
+        nonce: &[u8],
+        personalization: &[u8],
+    ) -> &'p mut Self {
+        let drbg = place.insert(Self::UNSEEDED);
+        drbg.update(&[entropy_input, nonce, personalization]);
+        drbg
+    }
+
+    /// Writes this working state into `place`, from one place to the other.
+    pub(crate) fn copy_into<'p>(&self, place: &'p mut Option<Self>) -> &'p mut Self {
+        let copy = place.insert(Self::UNSEEDED);
+        copy.value.copy_from_slice(&self.value);
+        copy.key.copy_from_slice(&self.key);
+        copy.reseed_counter = self.reseed_counter;
+        copy
     }
 
     /// `HMAC_DRBG_Reseed_algorithm(entropy_input, additional_input)` (Section 10.1.2.4).
@@ -144,6 +169,8 @@ impl HmacDrbg {
     }
 
     fn update_half(&mut self, separator: u8, parts: &[&[u8]]) {
+        #[cfg(test)]
+        crate::stack::unit_watch::work_with_secret();
         let value = Zeroizing::new(self.value);
         let mut mac = keyed(&self.key);
         mac.update(&*value);

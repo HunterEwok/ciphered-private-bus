@@ -27,6 +27,8 @@ pub(super) fn hmac_into<M: Mac + KeyInit + FixedOutput>(
     parts: &[&[u8]],
     out: &mut [u8],
 ) -> Result<(), CryptoError> {
+    #[cfg(test)]
+    crate::stack::unit_watch::work_with_secret();
     let mut mac = <M as KeyInit>::new_from_slice(key).map_err(|_| CryptoError::Length)?;
     for part in parts {
         Mac::update(&mut mac, part);
@@ -40,6 +42,8 @@ pub(super) fn hkdf_extract<M: Mac + KeyInit + FixedOutput>(
     ikm: &[&[u8]],
     prk: &mut [u8],
 ) -> Result<(), CryptoError> {
+    #[cfg(test)]
+    crate::stack::unit_watch::work_with_secret();
     hmac_into::<M>(salt, ikm, prk)
 }
 
@@ -76,10 +80,13 @@ fn expand_blocks<M: Mac + KeyInit + FixedOutput>(
     out: &mut [u8],
     block: &mut Output<M>,
 ) -> Result<(), CryptoError> {
+    #[cfg(test)]
+    crate::stack::unit_watch::work_with_secret();
     let hash_length = block.len();
     let mut previous_length = 0;
     for (counter, chunk) in (1..=MAX_EXPAND_BLOCKS).zip(out.chunks_mut(hash_length)) {
-        let mut mac = <M as KeyInit>::new_from_slice(prk).map_err(|_| CryptoError::Length)?;
+        // Taken apart where it is made: a conversion of the error would move the keyed state.
+        let Ok(mut mac) = <M as KeyInit>::new_from_slice(prk) else { return Err(CryptoError::Length) };
         Mac::update(&mut mac, block.get(..previous_length).ok_or(CryptoError::Length)?);
         for part in info {
             Mac::update(&mut mac, part);

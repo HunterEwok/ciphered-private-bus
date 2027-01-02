@@ -29,6 +29,7 @@ use crate::codec::{
 };
 use crate::crypto::{Signer, SuiteCrypto, library_signer, sign_with_new_draws, suite_crypto};
 use crate::device::StoreQueue;
+use crate::stack::LeftOnStack;
 use crate::status::Status;
 
 /// The most bytes the core draws from its generator at once: the input of a session key pair or
@@ -238,6 +239,8 @@ pub(super) struct Progress {
     pub(super) output_taken: bool,
     /// Whether the session ended without room for the next one, which begins once there is room.
     pub(super) session_owed: bool,
+    /// What the call that is on left on the stack.
+    pub(super) left_on_stack: LeftOnStack,
     /// Why the core stopped, until the application is told of it, which is after the end of every transfer.
     pub(super) stop_to_report: Option<StopReason>,
 }
@@ -267,6 +270,7 @@ impl Core<'_> {
         self.areas.session_signature.zeroize();
         self.areas.signature_content.zeroize();
         self.session = None;
+        self.note_secrets_left(true);
         self.progress.session_owed = false;
         self.end_session_of_certificates();
         // A certificate that waits for its group state to be written is not taken yet, and ends with
@@ -519,10 +523,12 @@ impl Core<'_> {
             let advanced = self.advance_once();
             let failed = advanced.is_err();
             self.log_failed_advance(advanced);
+            let stepped = self.progress.count != count_before;
+            self.note_secrets_left(stepped || failed);
             if failed || matches!(self.phase, Phase::Stopped(_)) {
                 return;
             }
-            if self.progress.count == count_before {
+            if !stepped {
                 self.progress.output_taken = false;
                 return;
             }
@@ -579,9 +585,15 @@ impl Core<'_> {
     /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record; `CPB_STATUS_INTERNAL` for a
     /// defect.
     pub fn poll_signature_request(&mut self) -> Result<Option<SignatureRequest<'_>>, Status> {
-        let result =
-            self.check_serves().map(|()| self.advance_after_messages()).and_then(|()| self.next_signature_request());
-        let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
+        let next = self.frequent_call(|core| {
+            let result = core
+                .check_serves()
+                .map(|()| core.advance_after_messages())
+                .and_then(|()| core.next_signature_request());
+            core.note_secrets_left(!matches!(result, Ok(None)));
+            core.finish(result)
+        })?;
+        let Some((request_id, content_length, message_kind, purpose)) = next else {
             return Ok(None);
         };
         self.progress.output_taken = true;
@@ -680,8 +692,10 @@ impl Core<'_> {
     /// `CPB_EVENT_SESSION_STARTED` of a signed announcement; the request stays open.
     /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`] or a refused record.
     pub fn supply_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Status> {
-        let result = self.take_signature(request_id, signature);
-        self.finish_and_advance(result)
+        self.call(|core| {
+            let result = core.take_signature(request_id, signature);
+            core.finish_and_advance(result)
+        })
     }
 
     fn take_signature(&mut self, request_id: u32, signature: &[u8]) -> Result<(), Failure> {
@@ -765,8 +779,10 @@ impl Core<'_> {
     /// `CPB_STATUS_INVALID_ARGUMENT` for a request that is not open; `CPB_STATUS_WRONG_STATE` after
     /// [`Core::wipe`] or a refused record.
     pub fn cancel_signature_request(&mut self, request_id: u32) -> Result<(), Status> {
-        let result = self.drop_signature_request(request_id);
-        self.finish_and_advance(result)
+        self.call(|core| {
+            let result = core.drop_signature_request(request_id);
+            core.finish_and_advance(result)
+        })
     }
 
     fn drop_signature_request(&mut self, request_id: u32) -> Result<(), Failure> {
@@ -818,16 +834,18 @@ impl Core<'_> {
     /// `CPB_STATUS_STOPPED` on a stopped core; `CPB_STATUS_WRONG_STATE` after
     /// [`Core::wipe`] or a refused record.
     pub fn set_session_lifetime(&mut self, seconds: u32) -> Result<(), Status> {
-        let result = self.check_not_ended(SECTION_SESSION).and_then(|()| {
-            if seconds < crate::codec::MIN_SESSION_LIFETIME {
-                return Err(Failure::new(Status::InvalidArgument, SECTION_SESSION, here!()));
-            }
+        self.call(|core| {
+            let result = core.check_not_ended(SECTION_SESSION).and_then(|()| {
+                if seconds < crate::codec::MIN_SESSION_LIFETIME {
+                    return Err(Failure::new(Status::InvalidArgument, SECTION_SESSION, here!()));
+                }
+                Ok(())
+            });
+            core.finish(result)?;
+            core.session_lifetime = Some(seconds);
+            core.step(SECTION_SESSION, here!());
             Ok(())
-        });
-        self.finish(result)?;
-        self.session_lifetime = Some(seconds);
-        self.step(SECTION_SESSION, here!());
-        Ok(())
+        })
     }
 
     /// The time at which the own session ends, if a session of a group is on: at the latest the last time there
@@ -907,15 +925,19 @@ impl Core<'_> {
     /// all the same: the device is without a session until there is room, and the new one begins then by
     /// itself.
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
-        let result = self.check_not_ended(SECTION_TIME).and_then(|()| {
-            self.time = now;
-            self.retry_failed_records();
-            self.take_records_without_state()?;
-            self.advance_and_log();
-            self.bootstrapping_timeout();
-            self.end_session_at_its_lifetime()
-        });
-        self.finish_and_advance(result)
+        self.frequent_call(|core| {
+            let count_before = core.progress.count;
+            let result = core.check_not_ended(SECTION_TIME).and_then(|()| {
+                core.time = now;
+                core.retry_failed_records();
+                core.take_records_without_state()?;
+                core.advance_and_log();
+                core.bootstrapping_timeout();
+                core.end_session_at_its_lifetime()
+            });
+            core.note_secrets_left(core.progress.count != count_before);
+            core.finish_and_advance(result)
+        })
     }
 }
 

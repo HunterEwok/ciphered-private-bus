@@ -226,6 +226,7 @@ static const generic_function every_function[] = {
     (generic_function)&cpb_core_close_short_code_window,
     (generic_function)&cpb_core_enter_short_code,
     (generic_function)&cpb_core_revoke_bootstrapping_code,
+    (generic_function)&cpb_core_set_code_note,
     (generic_function)&cpb_core_create_group,
     (generic_function)&cpb_core_take_group_copy,
     (generic_function)&cpb_core_get_admission_request,
@@ -280,6 +281,7 @@ static part_answers host_answers(void)
     count_answer(&answers, cpb_core_accept_bootstrapping_code(NULL, 0, 0, NULL, 0, NULL));
     count_answer(&answers, cpb_core_enter_short_code(NULL, 0, 0, NULL, 0, NULL));
     count_answer(&answers, cpb_core_revoke_bootstrapping_code(NULL, 0, 0));
+    count_answer(&answers, cpb_core_set_code_note(NULL, 0, NULL, 0));
     count_answer(&answers, cpb_core_create_group(NULL, (cpb_cipher_suite)0, NULL, 0, NULL, 0));
     count_answer(&answers, cpb_core_take_group_copy(NULL, 0, 0, 0, NULL, 0, NULL, 0));
     count_answer(&answers, cpb_core_get_admission_request(NULL, 0, NULL));

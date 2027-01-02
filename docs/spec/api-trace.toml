@@ -1049,7 +1049,7 @@ elements = ["CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY", "cpb_core_con
 [[format_rule]]
 section = "8.5"
 phrase = "The host holds it in nonvolatile memory until the group owner decides"
-elements = ["CPB_RECORD_ADMISSION_REQUEST", "cpb_core_get_admission_request", "cpb_core_draft_add_member", "cpb_core_drop_admission_request"]
+elements = ["CPB_RECORD_ADMISSION_REQUEST", "cpb_core_set_code_note", "cpb_core_get_admission_request", "cpb_core_draft_add_member", "cpb_core_drop_admission_request"]
 
 [[format_rule]]
 section = "9.7"

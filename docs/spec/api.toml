@@ -233,6 +233,12 @@ value = 64
 description = "The longest transport address the core keeps, in bytes. The core does not read it; it hands it back with the messages it sends."
 
 [[constant]]
+name = "CPB_MAX_CODE_NOTE_LENGTH"
+group = "common"
+value = 80
+description = "The longest note the application of a host keeps with an open bootstrapping code, in bytes (cpb_core_set_code_note). The core does not read it; it hands it back with the admission request made with the code."
+
+[[constant]]
 name = "CPB_MIN_ENTROPY_LENGTH"
 group = "common"
 value = 48
@@ -979,6 +985,7 @@ fields = [
   { name = "device_key", type = "cpb_bytes", description = "Its public key." },
   { name = "proposed_display_name", type = "cpb_bytes", description = "The name it proposed; it decides nothing." },
   { name = "code_number", type = "cpb_bytes", description = "The code number of its bootstrapping code (format 8.2), which names the request for cpb_core_draft_add_member and cpb_core_drop_admission_request; the application gives them a copy of it (api.md 2.6)." },
+  { name = "code_note", type = "cpb_bytes", description = "The note the application kept with that code (cpb_core_set_code_note), also after a restart; empty if it kept none." },
 ]
 
 [[struct]]
@@ -1656,6 +1663,18 @@ parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
   { name = "code_id", type = "uint32_t", description = "The number the issue, accept or enter function gave the code." },
+]
+
+[[function]]
+name = "cpb_core_set_code_note"
+group = "core"
+returns = "cpb_status"
+description = "Host: keeps a note with an open bootstrapping code of any kind, in place of the one kept with it before, such as who brought the code. When a new device is bootstrapped with the code, the note is part of the record of its admission request from the first write on, and cpb_core_get_admission_request gives it back, also after a restart (format 8.5). The core does not read the note and sends it to no device; the record is not secret, so the note holds no secret. The application calls this right after the issue, accept or enter function that gave the number, before it gives the core another message: no new device can have used the code by then. The note is erased with the code, and with the admission request. CPB_STATUS_INVALID_ARGUMENT, with nothing changed, for a number of no open code, also of one that was used or has closed, and for a longer note than CPB_MAX_CODE_NOTE_LENGTH; CPB_STATUS_GROUP_CLOSED on the host after the group closure."
+parameters = [
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "code_id", type = "uint32_t", description = "The number the issue, accept or enter function gave the code." },
+  { name = "note", type = "const uint8_t *", description = "The note; may be NULL with a length of 0, which leaves the code without a note." },
+  { name = "length", type = "size_t", description = "Its length, at most CPB_MAX_CODE_NOTE_LENGTH." },
 ]
 
 [[function]]

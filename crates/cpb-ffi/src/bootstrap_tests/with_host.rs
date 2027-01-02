@@ -3,7 +3,7 @@
 
 //! The tests of bootstrapping in a build with the host part.
 
-use cpb::device::bootstrap_codes::CodeCloseReason;
+use cpb::device::bootstrap_codes::{CodeCloseReason, MAX_CODE_NOTE_LENGTH};
 use cpb::device::events::{
     EVENT_KIND_ADMISSION_REQUEST_HELD, EVENT_KIND_BOOTSTRAPPED, EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED,
 };
@@ -25,6 +25,8 @@ const ROOM: usize = 1_024;
 const UNWRITTEN: usize = usize::MAX;
 /// The name the new device proposes.
 const NAME: &[u8] = b"kitchen lamp";
+/// The note the application of the host keeps with its code.
+const NOTE: &[u8] = b"brought by the phone";
 /// One code and one admission request.
 const ONE_AT_A_TIME: CoreLimits = CoreLimits { max_admission_requests: 1, max_bootstrapping_codes: 1, ..GROUP_LIMITS };
 /// The same, with room for the line of one more device in a draft.
@@ -148,17 +150,23 @@ fn no_request_at(host: &Device, position: u32) -> Option<Status> {
     request_at(host, position).err()
 }
 
-/// The admission request at `position`: its device, its key, the name and the code number.
-fn request_at(host: &Device, position: u32) -> Result<(KeyReferenceFields, [Vec<u8>; 3]), Status> {
+/// The admission request at `position`: its device, its key, the name, the code number and the note.
+fn request_at(host: &Device, position: u32) -> Result<(KeyReferenceFields, [Vec<u8>; 4]), Status> {
     let mut request = empty_request();
     // SAFETY: the core is live and the structure is the test's.
     let given = status(unsafe { cpb_core_get_admission_request(host.core, position, &raw mut request) });
     if given == Status::Ok {
-        let lent = [request.device_key, request.proposed_display_name, request.code_number];
+        let lent = [request.device_key, request.proposed_display_name, request.code_number, request.code_note];
         Ok((request.device, lent.map(copied)))
     } else {
         Err(given)
     }
+}
+
+/// Keeps `note` with the code `code_id`.
+fn set_note(host: &Device, code_id: u32, note: &[u8]) -> Status {
+    // SAFETY: the core is live and the bytes are the test's.
+    status(unsafe { cpb_core_set_code_note(host.core, code_id, note.as_ptr(), note.len()) })
 }
 
 /// Drops the admission request of `code_number`.
@@ -214,6 +222,10 @@ fn a_new_device_is_bootstrapped_through_the_interface_with_a_code_of_either_side
             (code, code_id)
         };
         assert_ne!(code_id, NO_CODE);
+        let note: &[u8] = if of_host { NOTE } else { &[] };
+        assert_eq!(set_note(host, NO_CODE, note), Status::InvalidArgument);
+        assert_eq!(set_note(host, code_id, &[0; MAX_CODE_NOTE_LENGTH + 1]), Status::InvalidArgument);
+        assert_eq!(set_note(host, code_id, note), Status::Ok);
         assert_eq!(start(new, &code, NAME), Status::Ok);
         store_all(new.core);
         settle(&devices, TIME);
@@ -231,10 +243,11 @@ fn a_new_device_is_bootstrapped_through_the_interface_with_a_code_of_either_side
         assert_eq!((&held.name[..], &held.code_number), (NAME, &bootstrapped[0].code_number));
         assert_eq!((closed.code_id, closed.close_reason), (code_id, CodeCloseReason::Used.value()));
         // The request, as the group owner sees it, until it is refused.
-        let (device, [key, name, number]) = request_at(host, 0).unwrap();
+        let (device, [key, name, number, kept]) = request_at(host, 0).unwrap();
         assert!(same_device(&device, &new.reference));
         assert_eq!((key, &name[..], &number), (public_key(new), NAME, &held.code_number));
-        assert_eq!(number.len(), SUITE.lengths().hash);
+        assert_eq!((kept, number.len()), (note.to_vec(), SUITE.lengths().hash));
+        assert_eq!(set_note(host, code_id, note), Status::InvalidArgument);
         assert_eq!(no_request_at(host, 1), Some(Status::Empty));
         assert_eq!(drop_request(host, &number[1..]), Status::InvalidArgument);
         assert_eq!(drop_request(host, &number), Status::Ok);

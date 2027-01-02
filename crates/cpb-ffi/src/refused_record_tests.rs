@@ -74,8 +74,10 @@ fn plain_calls() -> Vec<Plain> {
 }
 
 mod of_a_host {
+    use core::ptr::null;
+
     use super::*;
-    use crate::bootstrap_api::cpb_core_revoke_bootstrapping_code;
+    use crate::bootstrap_api::{cpb_core_revoke_bootstrapping_code, cpb_core_set_code_note};
     use crate::host_api::cpb_core_certify_group_state;
     use crate::manage_api::*;
 
@@ -88,6 +90,7 @@ mod of_a_host {
             ("cpb_core_revoke_bootstrapping_code", |core| {
                 call!(cpb_core_revoke_bootstrapping_code(core, START_TIME, NO_SUCH_CODE))
             }),
+            ("cpb_core_set_code_note", |core| call!(cpb_core_set_code_note(core, NO_SUCH_CODE, null(), 0))),
             ("cpb_core_draft_begin", |core| call!(cpb_core_draft_begin(core))),
             ("cpb_core_draft_set_permissions", |core| call!(cpb_core_draft_set_permissions(core, 0, 0, 1, true))),
             ("cpb_core_draft_set_session_lifetime", |core| call!(cpb_core_draft_set_session_lifetime(core, SECONDS))),

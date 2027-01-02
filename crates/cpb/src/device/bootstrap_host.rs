@@ -22,8 +22,8 @@ use super::bootstrap_checks::{
     AnsweredDevice, ExchangeSide, Refused, check_device_answer, check_new_device, check_new_device_signature,
 };
 use super::bootstrap_codes::{
-    CODES_OF_A_SLOT, CodeCloseReason, CodeForm, CodeNames, CodeRefusal, CodeSecret, NewCode, OpenCodes, OpenSecret,
-    ReadCode, code_number, code_refused, read_code, write_code,
+    CODES_OF_A_SLOT, CodeCloseReason, CodeForm, CodeNames, CodeNote, CodeRefusal, CodeSecret, NewCode, OpenCodes,
+    OpenSecret, ReadCode, code_number, code_refused, read_code, write_code,
 };
 use super::bootstrap_exchange::{
     AnnouncementHash, ExchangeSlot, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
@@ -276,6 +276,24 @@ impl Core<'_> {
             let result = core.finish(result);
             core.advance_and_log();
             result
+        })
+    }
+
+    /// Keeps `note` with the open code `code_id`, in place of the one kept before (`cpb_core_set_code_note`): the
+    /// admission request made with the code holds it from its first record on. The core does not read it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::issue_bootstrapping_code`]; `CPB_STATUS_INVALID_ARGUMENT` for a code that is not open, also for
+    /// one that was used, and for a note longer than [`MAX_CODE_NOTE_LENGTH`](super::bootstrap_codes::MAX_CODE_NOTE_LENGTH).
+    pub fn set_code_note(&mut self, code_id: u32, note: &[u8]) -> Result<(), Status> {
+        self.call(|core| {
+            let result = core.check_bootstraps().and_then(|_| {
+                let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_ARGUMENTS, location);
+                let note = CodeNote::new(note).ok_or_else(|| invalid(here!()))?;
+                if OpenCodes::set_note(core.code_table, code_id, note) { Ok(()) } else { Err(invalid(here!())) }
+            });
+            core.finish(result)
         })
     }
 

@@ -298,12 +298,14 @@ impl Core<'_> {
             .and_then(|place| self.areas.admission_requests.get_mut(place))
             .ok_or_else(|| internal(here!()))?;
         let bytes = exchange_view(self.areas.exchange_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
+        let code = OpenCodes::get(self.code_table, slot).ok_or_else(|| internal(here!()))?;
         let request = AdmissionRequest {
             suite,
             order,
             code_number: code_number.as_bytes(),
             device_key: bytes.device_key,
             proposed_display_name: name,
+            code_note: code.note(),
         };
         let length = encode_admission_request(&request, area).map_err(|_| internal(here!()))?;
         let entry = self.request_table.get_mut(free).ok_or_else(|| internal(here!()))?;
@@ -600,6 +602,7 @@ impl Core<'_> {
             device_key: request.device_key,
             proposed_display_name: request.proposed_display_name.0,
             code_number: request.code_number,
+            code_note: request.code_note,
         })
     }
 

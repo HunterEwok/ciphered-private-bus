@@ -326,8 +326,13 @@ jobs:
             tests: membership requests
             filter: membership_tests
           - package: cpb-application-protocols-ffi
+            tests: arguments and objects
+            filter: argument_tests layout_tests object_tests
+          - package: cpb-application-protocols-ffi
             tests: the others
-            filter: --skip exchange_tests --skip membership_tests
+            filter: >-
+              --skip exchange_tests --skip membership_tests --skip argument_tests --skip layout_tests
+              --skip object_tests
     env:
       # Miri needs a nightly toolchain; a dated one keeps the result reproducible.
       MIRI_TOOLCHAIN: nightly-2026-12-18
